@@ -27,7 +27,8 @@ data class SmokeLogEntity(
     val quantity: Int,
     val pricePerStickBdt: Double,
     val totalCostBdt: Double,
-    val note: String = ""
+    val note: String = "",
+    val trigger: String = ""
 )
 
 @Entity(tableName = "tip_bookmarks")
@@ -40,5 +41,6 @@ data class TipBookmarkEntity(
 data class CravingVictoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val timestampMs: Long,
-    val dateKey: String
+    val dateKey: String,
+    val trigger: String = ""
 )

@@ -9,6 +9,7 @@ import com.example.data.local.BrandSeedData
 import com.example.data.local.CigaretteBrandEntity
 import com.example.data.local.CravingVictoryDao
 import com.example.data.local.CravingVictoryEntity
+import com.example.data.local.QuitPlanMode
 import com.example.data.local.SmokeLogDao
 import com.example.data.local.SmokeLogEntity
 import com.example.data.local.ThemeMode
@@ -40,6 +41,7 @@ class QuitSmokeRepository(
     val prefsFlow: Flow<UserPrefsState> = userPreferences.prefsFlow
     val brandsFlow: Flow<List<CigaretteBrandEntity>> = brandDao.observeAllBrands()
     val allLogsFlow: Flow<List<SmokeLogEntity>> = smokeLogDao.observeAllLogs()
+    val allVictoriesFlow: Flow<List<CravingVictoryEntity>> = cravingVictoryDao.observeAllVictories()
     val bookmarkedTipIndicesFlow: Flow<List<Int>> = tipBookmarkDao.observeBookmarkedIndices()
     val cravingVictoriesCountFlow: Flow<Int> = cravingVictoryDao.observeVictoryCount()
 
@@ -54,7 +56,6 @@ class QuitSmokeRepository(
             brandDao.insertAll(BrandSeedData.defaultBrands)
             userPreferences.markBrandsV2Synced()
         } else {
-            // 1. Always deduplicate case-insensitively keeping lowest ID (preserves custom brands & logs)
             val keptByNormName = mutableMapOf<String, CigaretteBrandEntity>()
             val sorted = existingBrands.sortedBy { it.id }
             for (brand in sorted) {
@@ -70,7 +71,6 @@ class QuitSmokeRepository(
                         keptByNormName[key] = brand
                     }
                 } else {
-                    // Remap selected brand if pointing at the duplicate being removed
                     if (currentSelectedId == brand.id) {
                         currentSelectedId = kept.id
                         userPreferences.setSelectedBrandId(kept.id)
@@ -79,7 +79,6 @@ class QuitSmokeRepository(
                 }
             }
 
-            // 2. One-time v2 price sync for default (non-custom) brands & add any missing defaults
             if (!userPreferences.isBrandsV2Synced()) {
                 for (defaultBrand in BrandSeedData.defaultBrands) {
                     val key = BrandSeedData.normalizeName(defaultBrand.name)
@@ -108,7 +107,6 @@ class QuitSmokeRepository(
             }
         }
 
-        // Ensure selected brand ID points to a real DB row
         if (brandDao.getBrandById(currentSelectedId) == null) {
             brandDao.getAllBrandsOnce().firstOrNull()?.let { firstBrand ->
                 userPreferences.setSelectedBrandId(firstBrand.id)
@@ -116,7 +114,12 @@ class QuitSmokeRepository(
         }
     }
 
-    suspend fun logCigarette(brand: CigaretteBrandEntity, quantity: Int, note: String = "") {
+    suspend fun logCigarette(
+        brand: CigaretteBrandEntity,
+        quantity: Int,
+        note: String = "",
+        trigger: String = ""
+    ) {
         val now = System.currentTimeMillis()
         val dateKey = formatDateKey(now)
         val qty = quantity.coerceIn(1, 40)
@@ -129,7 +132,8 @@ class QuitSmokeRepository(
                 quantity = qty,
                 pricePerStickBdt = brand.pricePerStickBdt,
                 totalCostBdt = brand.pricePerStickBdt * qty,
-                note = note.trim()
+                note = note.trim(),
+                trigger = trigger.trim()
             )
         )
     }
@@ -139,8 +143,6 @@ class QuitSmokeRepository(
     suspend fun gentleResetStreak(currentStreakSeconds: Long) {
         userPreferences.gentleResetStreak(System.currentTimeMillis(), currentStreakSeconds)
     }
-
-    suspend fun updateBestStreak(seconds: Long) = userPreferences.updateBestStreak(seconds)
 
     suspend fun setQuitStartMs(timestampMs: Long) = userPreferences.setQuitStartMs(timestampMs)
 
@@ -193,6 +195,15 @@ class QuitSmokeRepository(
 
     suspend fun setHapticFeedback(enabled: Boolean) = userPreferences.setHapticFeedback(enabled)
 
+    suspend fun setQuitPlanMode(mode: QuitPlanMode) = userPreferences.setQuitPlanMode(mode)
+
+    suspend fun setGradualDailyCap(cap: Int) = userPreferences.setGradualDailyCap(cap)
+
+    suspend fun setGradualWeeklyStepDown(step: Int) = userPreferences.setGradualWeeklyStepDown(step)
+
+    suspend fun setHighRiskReminder(slot: Int, enabled: Boolean, hour: Int, minute: Int) =
+        userPreferences.setHighRiskReminder(slot, enabled, hour, minute)
+
     suspend fun toggleTipBookmark(tipIndex: Int, currentlyBookmarked: Boolean) {
         if (currentlyBookmarked) {
             tipBookmarkDao.deleteBookmark(tipIndex)
@@ -201,10 +212,14 @@ class QuitSmokeRepository(
         }
     }
 
-    suspend fun recordCravingVictory() {
+    suspend fun recordCravingVictory(trigger: String = "") {
         val now = System.currentTimeMillis()
         cravingVictoryDao.insertVictory(
-            CravingVictoryEntity(timestampMs = now, dateKey = formatDateKey(now))
+            CravingVictoryEntity(
+                timestampMs = now,
+                dateKey = formatDateKey(now),
+                trigger = trigger.trim()
+            )
         )
     }
 
@@ -252,9 +267,40 @@ class QuitSmokeRepository(
         onProgress: (Float) -> Unit
     ): Result<File> = updateChecker.downloadApk(context, url, versionName, onProgress)
 
+    suspend fun computeWidgetSnapshot(): WidgetSnapshot {
+        val prefs = userPreferences.prefsFlow.first()
+        val brands = brandDao.getAllBrandsOnce()
+        val logs = smokeLogDao.getAllLogsOnce()
+        val selectedBrand = brands.firstOrNull { it.id == prefs.selectedBrandId } ?: brands.firstOrNull()
+        val dailyCost = (selectedBrand?.pricePerStickBdt ?: 23.0) * prefs.dailyBaselineSticks
+
+        val nowMs = System.currentTimeMillis()
+        val streakSec = ((nowMs - prefs.streakStartMs).coerceAtLeast(0L)) / 1000L
+        val elapsedDays = (nowMs - prefs.quitStartMs).coerceAtLeast(0L) / 86_400_000.0
+        val totalLost = logs.sumOf { it.totalCostBdt }
+        val totalSaved = (elapsedDays * dailyCost - totalLost).coerceAtLeast(0.0)
+        val avoided = (elapsedDays * prefs.dailyBaselineSticks - logs.sumOf { it.quantity }).toInt().coerceAtLeast(0)
+
+        return WidgetSnapshot(
+            streakDays = streakSec / 86400L,
+            streakHours = (streakSec % 86400L) / 3600L,
+            totalSavedBdt = totalSaved,
+            sticksAvoided = avoided,
+            isBn = prefs.language == AppLanguage.BN
+        )
+    }
+
     companion object {
         fun formatDateKey(timestampMs: Long): String {
             return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timestampMs))
         }
     }
 }
+
+data class WidgetSnapshot(
+    val streakDays: Long,
+    val streakHours: Long,
+    val totalSavedBdt: Double,
+    val sticksAvoided: Int,
+    val isBn: Boolean
+)

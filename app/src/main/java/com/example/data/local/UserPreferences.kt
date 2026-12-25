@@ -18,6 +18,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 enum class ThemeMode { LIGHT, DARK, SYSTEM }
 enum class AppLanguage(val code: String) { EN("en"), BN("bn") }
+enum class QuitPlanMode { COLD_TURKEY, GRADUAL }
 
 data class UserPrefsState(
     val quitStartMs: Long = 0L,
@@ -32,7 +33,18 @@ data class UserPrefsState(
     val morningReminderEnabled: Boolean = false,
     val eveningReminderEnabled: Boolean = false,
     val hapticFeedbackEnabled: Boolean = true,
-    val initialized: Boolean = false
+    val initialized: Boolean = false,
+    // Gradual Quit Mode
+    val quitPlanMode: QuitPlanMode = QuitPlanMode.COLD_TURKEY,
+    val gradualDailyCap: Int = 6,
+    val gradualWeeklyStepDown: Int = 1,
+    // Smart Trigger High-Risk Reminders (up to 2 slots)
+    val highRisk1Enabled: Boolean = false,
+    val highRisk1Hour: Int = 8,
+    val highRisk1Minute: Int = 0,
+    val highRisk2Enabled: Boolean = false,
+    val highRisk2Hour: Int = 22,
+    val highRisk2Minute: Int = 0
 )
 
 class UserPreferences(private val context: Context) {
@@ -52,6 +64,17 @@ class UserPreferences(private val context: Context) {
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val INITIALIZED = booleanPreferencesKey("initialized")
         val BRANDS_V2_SYNCED = booleanPreferencesKey("brands_v2_synced")
+        // Gradual Quit Mode
+        val QUIT_PLAN_MODE = stringPreferencesKey("quit_plan_mode")
+        val GRADUAL_DAILY_CAP = intPreferencesKey("gradual_daily_cap")
+        val GRADUAL_WEEKLY_STEP_DOWN = intPreferencesKey("gradual_weekly_step_down")
+        // High-Risk Trigger Reminders
+        val HIGH_RISK_1_ENABLED = booleanPreferencesKey("high_risk_1_enabled")
+        val HIGH_RISK_1_HOUR = intPreferencesKey("high_risk_1_hour")
+        val HIGH_RISK_1_MINUTE = intPreferencesKey("high_risk_1_minute")
+        val HIGH_RISK_2_ENABLED = booleanPreferencesKey("high_risk_2_enabled")
+        val HIGH_RISK_2_HOUR = intPreferencesKey("high_risk_2_hour")
+        val HIGH_RISK_2_MINUTE = intPreferencesKey("high_risk_2_minute")
     }
 
     val prefsFlow: Flow<UserPrefsState> = context.dataStore.data.map { prefs ->
@@ -71,7 +94,18 @@ class UserPreferences(private val context: Context) {
             morningReminderEnabled = prefs[Keys.MORNING_REMINDER] ?: false,
             eveningReminderEnabled = prefs[Keys.EVENING_REMINDER] ?: false,
             hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
-            initialized = prefs[Keys.INITIALIZED] ?: false
+            initialized = prefs[Keys.INITIALIZED] ?: false,
+            quitPlanMode = runCatching {
+                QuitPlanMode.valueOf(prefs[Keys.QUIT_PLAN_MODE] ?: QuitPlanMode.COLD_TURKEY.name)
+            }.getOrDefault(QuitPlanMode.COLD_TURKEY),
+            gradualDailyCap = (prefs[Keys.GRADUAL_DAILY_CAP] ?: 6).coerceIn(0, 60),
+            gradualWeeklyStepDown = (prefs[Keys.GRADUAL_WEEKLY_STEP_DOWN] ?: 1).coerceIn(0, 10),
+            highRisk1Enabled = prefs[Keys.HIGH_RISK_1_ENABLED] ?: false,
+            highRisk1Hour = (prefs[Keys.HIGH_RISK_1_HOUR] ?: 8).coerceIn(0, 23),
+            highRisk1Minute = (prefs[Keys.HIGH_RISK_1_MINUTE] ?: 0).coerceIn(0, 59),
+            highRisk2Enabled = prefs[Keys.HIGH_RISK_2_ENABLED] ?: false,
+            highRisk2Hour = (prefs[Keys.HIGH_RISK_2_HOUR] ?: 22).coerceIn(0, 23),
+            highRisk2Minute = (prefs[Keys.HIGH_RISK_2_MINUTE] ?: 0).coerceIn(0, 59)
         )
     }
 
@@ -164,20 +198,40 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setMorningReminder(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.MORNING_REMINDER] = enabled
-        }
+        context.dataStore.edit { prefs -> prefs[Keys.MORNING_REMINDER] = enabled }
     }
 
     suspend fun setEveningReminder(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.EVENING_REMINDER] = enabled
-        }
+        context.dataStore.edit { prefs -> prefs[Keys.EVENING_REMINDER] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.HAPTIC_FEEDBACK] = enabled }
+    }
+
+    suspend fun setQuitPlanMode(mode: QuitPlanMode) {
+        context.dataStore.edit { prefs -> prefs[Keys.QUIT_PLAN_MODE] = mode.name }
+    }
+
+    suspend fun setGradualDailyCap(cap: Int) {
+        context.dataStore.edit { prefs -> prefs[Keys.GRADUAL_DAILY_CAP] = cap.coerceIn(0, 60) }
+    }
+
+    suspend fun setGradualWeeklyStepDown(step: Int) {
+        context.dataStore.edit { prefs -> prefs[Keys.GRADUAL_WEEKLY_STEP_DOWN] = step.coerceIn(0, 10) }
+    }
+
+    suspend fun setHighRiskReminder(slot: Int, enabled: Boolean, hour: Int, minute: Int) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.HAPTIC_FEEDBACK] = enabled
+            if (slot == 1) {
+                prefs[Keys.HIGH_RISK_1_ENABLED] = enabled
+                prefs[Keys.HIGH_RISK_1_HOUR] = hour.coerceIn(0, 23)
+                prefs[Keys.HIGH_RISK_1_MINUTE] = minute.coerceIn(0, 59)
+            } else {
+                prefs[Keys.HIGH_RISK_2_ENABLED] = enabled
+                prefs[Keys.HIGH_RISK_2_HOUR] = hour.coerceIn(0, 23)
+                prefs[Keys.HIGH_RISK_2_MINUTE] = minute.coerceIn(0, 59)
+            }
         }
     }
 
@@ -195,6 +249,15 @@ class UserPreferences(private val context: Context) {
             prefs[Keys.MORNING_REMINDER] = state.morningReminderEnabled
             prefs[Keys.EVENING_REMINDER] = state.eveningReminderEnabled
             prefs[Keys.HAPTIC_FEEDBACK] = state.hapticFeedbackEnabled
+            prefs[Keys.QUIT_PLAN_MODE] = state.quitPlanMode.name
+            prefs[Keys.GRADUAL_DAILY_CAP] = state.gradualDailyCap.coerceIn(0, 60)
+            prefs[Keys.GRADUAL_WEEKLY_STEP_DOWN] = state.gradualWeeklyStepDown.coerceIn(0, 10)
+            prefs[Keys.HIGH_RISK_1_ENABLED] = state.highRisk1Enabled
+            prefs[Keys.HIGH_RISK_1_HOUR] = state.highRisk1Hour.coerceIn(0, 23)
+            prefs[Keys.HIGH_RISK_1_MINUTE] = state.highRisk1Minute.coerceIn(0, 59)
+            prefs[Keys.HIGH_RISK_2_ENABLED] = state.highRisk2Enabled
+            prefs[Keys.HIGH_RISK_2_HOUR] = state.highRisk2Hour.coerceIn(0, 23)
+            prefs[Keys.HIGH_RISK_2_MINUTE] = state.highRisk2Minute.coerceIn(0, 59)
             prefs[Keys.INITIALIZED] = true
         }
     }

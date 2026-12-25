@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TipBookmarkEntity::class,
         CravingVictoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class QuitSmokeDatabase : RoomDatabase() {
@@ -30,7 +30,7 @@ abstract class QuitSmokeDatabase : RoomDatabase() {
         /**
          * Preserves all smoke logs, tip bookmarks, craving victories, and custom user brands.
          * Deduplicates cigarette_brands by case-insensitive trimmed name, updates default
-         * non-custom prices to current 2026-27 values, and adds a unique index on name.
+         * non-custom prices to current values, and adds a unique index on name.
          */
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -67,6 +67,17 @@ abstract class QuitSmokeDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration adding Trigger/Mood columns to smoke_logs and craving_victories.
+         * Existing rows receive empty string default; zero user data is ever deleted.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE smoke_logs ADD COLUMN trigger TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE craving_victories ADD COLUMN trigger TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): QuitSmokeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -74,14 +85,12 @@ abstract class QuitSmokeDatabase : RoomDatabase() {
         }
 
         private fun buildDatabase(context: Context): QuitSmokeDatabase {
-            // Seeding is performed deterministically inside QuitSmokeRepository.ensureSeededAndInitialized()
-            // under a Mutex to eliminate any onCreate race condition that creates duplicate rows.
             return Room.databaseBuilder(
                 context,
                 QuitSmokeDatabase::class.java,
                 "quitsmoke_local.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

@@ -95,6 +95,9 @@ interface CravingVictoryDao {
     fun observeVictoryCount(): Flow<Int>
 
     @Query("SELECT * FROM craving_victories ORDER BY timestampMs DESC")
+    fun observeAllVictories(): Flow<List<CravingVictoryEntity>>
+
+    @Query("SELECT * FROM craving_victories ORDER BY timestampMs DESC")
     suspend fun getAllVictoriesOnce(): List<CravingVictoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

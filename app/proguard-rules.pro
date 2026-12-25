@@ -5,6 +5,14 @@
 # Keep all updater models and classes
 -keep class com.example.data.remote.** { *; }
 
+# Keep Home Screen Widget receivers & Room migrations
+-keep class com.example.widget.** { *; }
+-keep class com.example.notifications.** { *; }
+-keep class com.example.share.** { *; }
+-keep class com.example.data.local.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.migration.Migration { *; }
+
 # Keep Moshi adapters and annotated fields
 -keepclassmembers class * {
     @com.squareup.moshi.Json *;

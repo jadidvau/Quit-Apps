@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Pause
@@ -32,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +48,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.QSTheme
 import com.example.ui.theme.tabular
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class BreathPhase { INHALE, HOLD, EXHALE }
 
@@ -53,16 +57,19 @@ private enum class BreathPhase { INHALE, HOLD, EXHALE }
 fun CravingRescueSheet(
     hapticsEnabled: Boolean,
     onDismiss: () -> Unit,
-    onBeatCraving: () -> Unit
+    onBeatCraving: (trigger: String) -> Unit
 ) {
     val s = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var isRunning by remember { mutableStateOf(true) }
-    var remainingSeconds by remember { mutableIntStateOf(300) } // 5-minute calm countdown
+    var remainingSeconds by remember { mutableIntStateOf(300) }
     var phase by remember { mutableStateOf(BreathPhase.INHALE) }
     var phaseSecondsLeft by remember { mutableIntStateOf(4) }
+    var selectedTrigger by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
     val haloExpansion = remember { Animatable(0f) }
 
     // 5-minute countdown
@@ -76,17 +83,14 @@ fun CravingRescueSheet(
     // 4-7-8 breathing cycle
     LaunchedEffect(isRunning) {
         while (isRunning) {
-            // Inhale: 4s
             phase = BreathPhase.INHALE
             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             haloExpansion.animateTo(1f, tween(4000, easing = FastOutSlowInEasing))
 
-            // Hold: 7s
             phase = BreathPhase.HOLD
             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             delay(7000L)
 
-            // Exhale: 8s
             phase = BreathPhase.EXHALE
             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             haloExpansion.animateTo(0f, tween(8000, easing = FastOutSlowInEasing))
@@ -127,6 +131,7 @@ fun CravingRescueSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -144,15 +149,15 @@ fun CravingRescueSheet(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Box(
-                modifier = Modifier.size(220.dp),
+                modifier = Modifier.size(204.dp),
                 contentAlignment = Alignment.Center
             ) {
                 BreathingHaloCanvas(
                     expansion = haloExpansion.value,
-                    modifier = Modifier.size(220.dp)
+                    modifier = Modifier.size(204.dp)
                 )
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -168,7 +173,7 @@ fun CravingRescueSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
                 text = formattedTimer,
@@ -181,7 +186,24 @@ fun CravingRescueSheet(
                 color = QSTheme.colors.mutedInk
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = s.triggerOptional,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QSTheme.colors.mutedInk
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                TriggerChipsRow(
+                    selectedTriggerId = selectedTrigger,
+                    accentColor = QSTheme.colors.emerald,
+                    accentTint = QSTheme.colors.emeraldTint,
+                    onSelect = { selectedTrigger = it }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -206,11 +228,19 @@ fun CravingRescueSheet(
 
                 Button(
                     onClick = {
-                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onBeatCraving()
+                        if (isSubmitting) return@Button
+                        isSubmitting = true
+                        scope.launch {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                delay(90L)
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            onBeatCraving(selectedTrigger)
+                        }
                     },
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.35f)
                         .height(50.dp)
                         .testTag("beat_craving_button"),
                     colors = ButtonDefaults.buttonColors(

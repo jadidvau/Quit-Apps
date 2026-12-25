@@ -15,26 +15,58 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.QSTheme
 import com.example.ui.theme.SunMoteGold
+import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
+ * Returns a subtle time-of-day atmospheric tint for the Home hero card:
+ * - Light mode: soft warm ivory-amber morning -> crisp alabaster midday -> serene cool dusk evening/night
+ * - Dark mode: deep emerald-charcoal depth tuned gently by hour
+ */
+@Composable
+fun rememberTimeOfDayAmbientTint(isDark: Boolean): Color {
+    return remember(isDark) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (isDark) {
+            when (hour) {
+                in 5..10 -> Color(0xFF2B6B56).copy(alpha = 0.11f) // calm dawn
+                in 11..16 -> Color(0xFF3E8E72).copy(alpha = 0.08f) // balanced midday
+                else -> Color(0xFF264E46).copy(alpha = 0.14f) // deep evening emerald-charcoal
+            }
+        } else {
+            when (hour) {
+                in 5..10 -> Color(0xFFE7C896).copy(alpha = 0.16f) // soft warm ivory-amber glow
+                in 11..16 -> Color(0xFF2B6B56).copy(alpha = 0.05f) // crisp neutral alabaster
+                else -> Color(0xFF7B8E9B).copy(alpha = 0.10f) // serene cool dusk tint
+            }
+        }
+    }
+}
+
+/**
  * Ambient hero background canvas:
- * Layered sinusoidal curling translucent smoke wisps (alpha 0.04–0.12) that drift gently upward
- * and progressively thin out into calm sunlit air as the user's smoke-free streak grows.
+ * Layered sinusoidal curling translucent smoke wisps that drift gently upward and thin into sunlit air,
+ * tinted delicately by time of day.
  */
 @Composable
 fun ClearingSmokeHeroCanvas(
     streakDays: Float,
+    ambientTint: Color = Color.Transparent,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
@@ -58,20 +90,18 @@ fun ClearingSmokeHeroCanvas(
         p
     }
 
-    // Haze density: 1.0 on Day 0 -> ~0.35 by Day 3 -> 0.06 by Day 7+
     val smokeDensity = (1f - (streakDays / 7f)).coerceIn(0.06f, 1f)
-    // Sunlight motes emerge smoothly starting Day 3 -> full clarity at Day 7+
     val moteVisibility = ((streakDays - 2.5f) / 4.5f).coerceIn(0f, 1f)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
-        // Subtle calm atmospheric gradient wash
+        // Time-of-day atmospheric wash
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    emerald.copy(alpha = if (isDark) 0.09f else 0.06f),
+                    if (ambientTint == Color.Transparent) emerald.copy(alpha = if (isDark) 0.09f else 0.06f) else ambientTint,
                     Color.Transparent
                 ),
                 startY = 0f,
@@ -79,7 +109,7 @@ fun ClearingSmokeHeroCanvas(
             )
         )
 
-        // Layered sinusoidal curling smoke wisps
+        // Sinusoidal curling smoke wisps
         val wispCount = 5
         for (i in 0 until wispCount) {
             val baseAlpha = (0.045f + (i % 3) * 0.025f) * smokeDensity
@@ -135,8 +165,155 @@ fun ClearingSmokeHeroCanvas(
 }
 
 /**
- * Brief, tasteful 2-second slip animation:
- * Minimal burning-ember glow dot pulse with delicate rising smoke curls that dissipate softly.
+ * Artistic minimalist vector/Canvas lungs for the Health tab:
+ * Gently expands & contracts in a calm breathing loop.
+ * Transitions smoothly from hazy smoky slate (Day 0) -> soft muted sage (Day 7) -> crisp forest emerald + radial glow (Day 30+).
+ */
+@Composable
+fun AnimatedLungsCanvas(
+    streakDays: Float,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    val breath = if (reducedMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "lung_breath")
+        val b by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "lung_breath_val"
+        )
+        b
+    }
+
+    val slate = Color(0xFF6B7672)
+    val sage = Color(0xFF5D8F7B)
+    val emerald = QSTheme.colors.emerald
+    val lungColor = when {
+        streakDays < 7f -> lerp(slate, sage, (streakDays / 7f).coerceIn(0f, 1f))
+        streakDays < 30f -> lerp(sage, emerald, ((streakDays - 7f) / 23f).coerceIn(0f, 1f))
+        else -> emerald
+    }
+    val glowStrength = ((streakDays - 3f) / 27f).coerceIn(0.08f, 0.30f)
+
+    Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val scaleBase = size.minDimension / 200f
+        val breatheScale = 1f + 0.048f * breath
+
+        // Soft radial recovery glow expanding on inhale
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    lungColor.copy(alpha = glowStrength * (0.75f + 0.35f * breath)),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = size.minDimension * (0.44f + 0.07f * breath)
+            ),
+            radius = size.minDimension * (0.44f + 0.07f * breath),
+            center = Offset(cx, cy)
+        )
+
+        scale(scaleX = breatheScale, scaleY = breatheScale, pivot = Offset(cx, cy + 8f * scaleBase)) {
+            val s = scaleBase
+            val stroke = Stroke(width = 5.5f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val fillAlpha = 0.14f + 0.08f * breath + (streakDays / 30f).coerceIn(0f, 1f) * 0.08f
+
+            // Trachea & bronchi
+            drawLine(lungColor, Offset(cx, cy - 68f * s), Offset(cx, cy - 12f * s), strokeWidth = 6f * s, cap = StrokeCap.Round)
+            drawLine(lungColor, Offset(cx, cy - 14f * s), Offset(cx - 26f * s, cy + 8f * s), strokeWidth = 4.5f * s, cap = StrokeCap.Round)
+            drawLine(lungColor, Offset(cx, cy - 14f * s), Offset(cx + 26f * s, cy + 8f * s), strokeWidth = 4.5f * s, cap = StrokeCap.Round)
+
+            // Delicate trachea rings
+            for (r in 0..2) {
+                val ry = cy - (56f - r * 12f) * s
+                drawLine(
+                    color = lungColor.copy(alpha = 0.45f),
+                    start = Offset(cx - 7f * s, ry),
+                    end = Offset(cx + 7f * s, ry),
+                    strokeWidth = 2f * s,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Left lobe
+            val leftPath = Path().apply {
+                moveTo(cx - 12f * s, cy - 12f * s)
+                cubicTo(cx - 56f * s, cy - 38f * s, cx - 86f * s, cy + 16f * s, cx - 64f * s, cy + 56f * s)
+                cubicTo(cx - 52f * s, cy + 74f * s, cx - 16f * s, cy + 70f * s, cx - 10f * s, cy + 44f * s)
+                cubicTo(cx - 8f * s, cy + 20f * s, cx - 10f * s, cy + 2f * s, cx - 12f * s, cy - 12f * s)
+                close()
+            }
+            // Right lobe
+            val rightPath = Path().apply {
+                moveTo(cx + 12f * s, cy - 12f * s)
+                cubicTo(cx + 56f * s, cy - 38f * s, cx + 86f * s, cy + 16f * s, cx + 64f * s, cy + 56f * s)
+                cubicTo(cx + 52f * s, cy + 74f * s, cx + 16f * s, cy + 70f * s, cx + 10f * s, cy + 44f * s)
+                cubicTo(cx + 8f * s, cy + 20f * s, cx + 10f * s, cy + 2f * s, cx + 12f * s, cy - 12f * s)
+                close()
+            }
+
+            drawPath(leftPath, color = lungColor.copy(alpha = fillAlpha))
+            drawPath(rightPath, color = lungColor.copy(alpha = fillAlpha))
+            drawPath(leftPath, color = lungColor, style = stroke)
+            drawPath(rightPath, color = lungColor, style = stroke)
+
+            // Fine bronchial twigs inside each lobe
+            val twigColor = lungColor.copy(alpha = 0.42f)
+            drawLine(twigColor, Offset(cx - 26f * s, cy + 8f * s), Offset(cx - 46f * s, cy + 32f * s), strokeWidth = 2.6f * s, cap = StrokeCap.Round)
+            drawLine(twigColor, Offset(cx - 26f * s, cy + 8f * s), Offset(cx - 28f * s, cy + 42f * s), strokeWidth = 2.4f * s, cap = StrokeCap.Round)
+            drawLine(twigColor, Offset(cx + 26f * s, cy + 8f * s), Offset(cx + 46f * s, cy + 32f * s), strokeWidth = 2.6f * s, cap = StrokeCap.Round)
+            drawLine(twigColor, Offset(cx + 26f * s, cy + 8f * s), Offset(cx + 28f * s, cy + 42f * s), strokeWidth = 2.4f * s, cap = StrokeCap.Round)
+        }
+    }
+}
+
+/**
+ * Refined diagonal metallic light-sweep shimmer across unlocked achievement badges.
+ */
+fun Modifier.badgeShimmer(enabled: Boolean): Modifier = composed {
+    if (!enabled) return@composed this
+    val reducedMotion = rememberReducedMotion()
+    if (reducedMotion) return@composed this
+
+    val transition = rememberInfiniteTransition(label = "badge_shimmer")
+    val offset by transition.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 2.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, delayMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_x"
+    )
+    this.drawWithContent {
+        drawContent()
+        val w = size.width
+        val h = size.height
+        val startX = w * offset
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.22f),
+                    Color.Transparent
+                ),
+                start = Offset(startX - w * 0.35f, 0f),
+                end = Offset(startX + w * 0.35f, h)
+            )
+        )
+    }
+}
+
+/**
+ * Brief, tasteful 2-second slip animation: burning-ember glow pulse + rising smoke curls.
  */
 @Composable
 fun SlipEmberOverlay(
@@ -165,7 +342,6 @@ fun SlipEmberOverlay(
         val centerX = size.width * 0.5f
         val originY = size.height * 0.78f
 
-        // Ember glow pulse (fades smoothly after 0.65)
         val emberAlpha = when {
             p < 0.2f -> (p / 0.2f)
             p < 0.85f -> 1f - ((p - 0.2f) / 0.65f)
@@ -192,7 +368,6 @@ fun SlipEmberOverlay(
             center = Offset(centerX, originY)
         )
 
-        // Delicate rising smoke curls that dissipate softly
         if (!reducedMotion) {
             val curls = 3
             for (c in 0 until curls) {
@@ -267,7 +442,6 @@ fun EmeraldBurstOverlay(
 
 /**
  * Organic expanding/contracting layered halo ring for 4-7-8 breathing visualizer.
- * [expansion]: 0f = deflated (start of inhale / end of exhale), 1f = fully expanded (hold).
  */
 @Composable
 fun BreathingHaloCanvas(
@@ -283,15 +457,12 @@ fun BreathingHaloCanvas(
         val minR = size.minDimension * 0.20f
         val r = minR + (maxR - minR) * expansion.coerceIn(0f, 1f)
 
-        // Outer quiet guide ring
         drawCircle(
             color = border,
             radius = maxR,
             center = center,
             style = Stroke(width = 1.5f)
         )
-
-        // Outer soft halo
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -305,15 +476,11 @@ fun BreathingHaloCanvas(
             radius = r * 1.18f,
             center = center
         )
-
-        // Middle translucent ring
         drawCircle(
             color = emerald.copy(alpha = 0.18f + 0.10f * expansion),
             radius = r * 0.88f,
             center = center
         )
-
-        // Core organic disc
         drawCircle(
             color = emerald.copy(alpha = 0.88f),
             radius = r * 0.56f,

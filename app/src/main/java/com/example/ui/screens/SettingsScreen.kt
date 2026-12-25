@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,6 +10,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.local.AppLanguage
 import com.example.data.local.CigaretteBrandEntity
+import com.example.data.local.QuitPlanMode
 import com.example.data.local.ThemeMode
 import com.example.notifications.ReminderWorker
 import com.example.ui.components.EditorialCard
@@ -92,11 +95,15 @@ fun SettingsScreen(
     onDeleteBrand: (CigaretteBrandEntity) -> Unit,
     onBaselineChanged: (Int) -> Unit,
     onQuitStartChanged: (Long) -> Unit,
+    onQuitPlanModeChanged: (QuitPlanMode) -> Unit,
+    onGradualDailyCapChanged: (Int) -> Unit,
+    onGradualWeeklyStepDownChanged: (Int) -> Unit,
     onThemeChanged: (ThemeMode) -> Unit,
     onLanguageChanged: (AppLanguage) -> Unit,
     onHapticsChanged: (Boolean) -> Unit,
     onMorningReminderChanged: (Boolean) -> Unit,
     onEveningReminderChanged: (Boolean) -> Unit,
+    onHighRiskReminderChanged: (Int, Boolean, Int, Int) -> Unit,
     onExportJson: suspend () -> String,
     onImportJson: (String, String, String) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -121,6 +128,12 @@ fun SettingsScreen(
             when (pendingReminderToggle) {
                 "morning" -> onMorningReminderChanged(true)
                 "evening" -> onEveningReminderChanged(true)
+                "highRisk1" -> onHighRiskReminderChanged(
+                    1, true, state.prefs.highRisk1Hour, state.prefs.highRisk1Minute
+                )
+                "highRisk2" -> onHighRiskReminderChanged(
+                    2, true, state.prefs.highRisk2Hour, state.prefs.highRisk2Minute
+                )
             }
         } else {
             onToast(s.notifPermissionNeeded)
@@ -335,6 +348,128 @@ fun SettingsScreen(
                             color = QSTheme.colors.emerald
                         )
                     }
+
+                    HairlineDivider()
+
+                    // Quit plan mode: Cold Turkey vs Gradual Reduction
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = s.quitPlanLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OptionChip(
+                                label = s.coldTurkey,
+                                selected = state.prefs.quitPlanMode == QuitPlanMode.COLD_TURKEY,
+                                modifier = Modifier.weight(1f).testTag("plan_cold_turkey_chip"),
+                                onClick = { onQuitPlanModeChanged(QuitPlanMode.COLD_TURKEY) }
+                            )
+                            OptionChip(
+                                label = s.gradualReduction,
+                                selected = state.prefs.quitPlanMode == QuitPlanMode.GRADUAL,
+                                modifier = Modifier.weight(1f).testTag("plan_gradual_chip"),
+                                onClick = { onQuitPlanModeChanged(QuitPlanMode.GRADUAL) }
+                            )
+                        }
+
+                        AnimatedVisibility(visible = state.prefs.quitPlanMode == QuitPlanMode.GRADUAL) {
+                            Column(
+                                modifier = Modifier.padding(top = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = s.dailyCapLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${state.effectiveDailyCap} ${s.sticksUnit} ${s.perDay}",
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            color = QSTheme.colors.emerald
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                if (state.prefs.gradualDailyCap > 0) {
+                                                    onGradualDailyCapChanged(state.prefs.gradualDailyCap - 1)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("gradual_cap_minus")
+                                        ) {
+                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease daily cap", modifier = Modifier.size(18.dp))
+                                        }
+                                        Text(
+                                            text = state.prefs.gradualDailyCap.toString(),
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                if (state.prefs.gradualDailyCap < 60) {
+                                                    onGradualDailyCapChanged(state.prefs.gradualDailyCap + 1)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("gradual_cap_plus")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = "Increase daily cap", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = s.weeklyStepDownLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                if (state.prefs.gradualWeeklyStepDown > 0) {
+                                                    onGradualWeeklyStepDownChanged(state.prefs.gradualWeeklyStepDown - 1)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("step_down_minus")
+                                        ) {
+                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease step-down", modifier = Modifier.size(18.dp))
+                                        }
+                                        Text(
+                                            text = state.prefs.gradualWeeklyStepDown.toString(),
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                if (state.prefs.gradualWeeklyStepDown < 10) {
+                                                    onGradualWeeklyStepDownChanged(state.prefs.gradualWeeklyStepDown + 1)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("step_down_plus")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = "Increase step-down", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -439,6 +574,81 @@ fun SettingsScreen(
                                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
                                 onEveningReminderChanged(enable)
+                            }
+                        }
+                    )
+
+                    HairlineDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        text = s.highRiskTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = QSTheme.colors.emerald
+                    )
+                    Text(
+                        text = s.highRiskDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QSTheme.colors.mutedInk
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    HighRiskReminderRow(
+                        label = s.highRiskSlot1,
+                        hour = state.prefs.highRisk1Hour,
+                        minute = state.prefs.highRisk1Minute,
+                        enabled = state.prefs.highRisk1Enabled,
+                        onPickTime = {
+                            TimePickerDialog(
+                                context,
+                                { _, h, m ->
+                                    onHighRiskReminderChanged(1, state.prefs.highRisk1Enabled, h, m)
+                                },
+                                state.prefs.highRisk1Hour,
+                                state.prefs.highRisk1Minute,
+                                false
+                            ).show()
+                        },
+                        onToggle = { enable ->
+                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !ReminderWorker.hasNotificationPermission(context)
+                            ) {
+                                pendingReminderToggle = "highRisk1"
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onHighRiskReminderChanged(
+                                    1, enable, state.prefs.highRisk1Hour, state.prefs.highRisk1Minute
+                                )
+                            }
+                        }
+                    )
+
+                    HairlineDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    HighRiskReminderRow(
+                        label = s.highRiskSlot2,
+                        hour = state.prefs.highRisk2Hour,
+                        minute = state.prefs.highRisk2Minute,
+                        enabled = state.prefs.highRisk2Enabled,
+                        onPickTime = {
+                            TimePickerDialog(
+                                context,
+                                { _, h, m ->
+                                    onHighRiskReminderChanged(2, state.prefs.highRisk2Enabled, h, m)
+                                },
+                                state.prefs.highRisk2Hour,
+                                state.prefs.highRisk2Minute,
+                                false
+                            ).show()
+                        },
+                        onToggle = { enable ->
+                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !ReminderWorker.hasNotificationPermission(context)
+                            ) {
+                                pendingReminderToggle = "highRisk2"
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onHighRiskReminderChanged(
+                                    2, enable, state.prefs.highRisk2Hour, state.prefs.highRisk2Minute
+                                )
                             }
                         }
                     )
@@ -838,6 +1048,61 @@ private fun ToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = QSTheme.colors.emerald
+            )
+        )
+    }
+}
+
+@Composable
+private fun HighRiskReminderRow(
+    label: String,
+    hour: Int,
+    minute: Int,
+    enabled: Boolean,
+    onPickTime: () -> Unit,
+    onToggle: (Boolean) -> Unit
+) {
+    val formattedTime = remember(hour, minute) {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+        }
+        SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                onClick = onPickTime,
+                shape = RoundedCornerShape(8.dp),
+                color = QSTheme.colors.surfaceMuted,
+                border = BorderStroke(1.dp, QSTheme.colors.border)
+            ) {
+                Text(
+                    text = formattedTime,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = if (enabled) QSTheme.colors.emerald else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = QSTheme.colors.emerald

@@ -12,7 +12,7 @@ data class BackupPayload(
 )
 
 object BackupManager {
-    private const val BACKUP_VERSION = 1
+    private const val BACKUP_VERSION = 2
 
     fun serialize(payload: BackupPayload): String {
         val root = JSONObject()
@@ -33,6 +33,15 @@ object BackupManager {
             put("morningReminderEnabled", payload.prefs.morningReminderEnabled)
             put("eveningReminderEnabled", payload.prefs.eveningReminderEnabled)
             put("hapticFeedbackEnabled", payload.prefs.hapticFeedbackEnabled)
+            put("quitPlanMode", payload.prefs.quitPlanMode.name)
+            put("gradualDailyCap", payload.prefs.gradualDailyCap)
+            put("gradualWeeklyStepDown", payload.prefs.gradualWeeklyStepDown)
+            put("highRisk1Enabled", payload.prefs.highRisk1Enabled)
+            put("highRisk1Hour", payload.prefs.highRisk1Hour)
+            put("highRisk1Minute", payload.prefs.highRisk1Minute)
+            put("highRisk2Enabled", payload.prefs.highRisk2Enabled)
+            put("highRisk2Hour", payload.prefs.highRisk2Hour)
+            put("highRisk2Minute", payload.prefs.highRisk2Minute)
         }
         root.put("prefs", prefsObj)
 
@@ -61,6 +70,7 @@ object BackupManager {
                 put("pricePerStickBdt", l.pricePerStickBdt)
                 put("totalCostBdt", l.totalCostBdt)
                 put("note", l.note)
+                put("trigger", l.trigger)
             })
         }
         root.put("logs", logsArr)
@@ -80,6 +90,7 @@ object BackupManager {
                 put("id", v.id)
                 put("timestampMs", v.timestampMs)
                 put("dateKey", v.dateKey)
+                put("trigger", v.trigger)
             })
         }
         root.put("victories", victoriesArr)
@@ -104,7 +115,18 @@ object BackupManager {
             morningReminderEnabled = p.optBoolean("morningReminderEnabled", false),
             eveningReminderEnabled = p.optBoolean("eveningReminderEnabled", false),
             hapticFeedbackEnabled = p.optBoolean("hapticFeedbackEnabled", true),
-            initialized = true
+            initialized = true,
+            quitPlanMode = runCatching {
+                QuitPlanMode.valueOf(p.optString("quitPlanMode", QuitPlanMode.COLD_TURKEY.name))
+            }.getOrDefault(QuitPlanMode.COLD_TURKEY),
+            gradualDailyCap = p.optInt("gradualDailyCap", 6).coerceIn(0, 60),
+            gradualWeeklyStepDown = p.optInt("gradualWeeklyStepDown", 1).coerceIn(0, 10),
+            highRisk1Enabled = p.optBoolean("highRisk1Enabled", false),
+            highRisk1Hour = p.optInt("highRisk1Hour", 8).coerceIn(0, 23),
+            highRisk1Minute = p.optInt("highRisk1Minute", 0).coerceIn(0, 59),
+            highRisk2Enabled = p.optBoolean("highRisk2Enabled", false),
+            highRisk2Hour = p.optInt("highRisk2Hour", 22).coerceIn(0, 23),
+            highRisk2Minute = p.optInt("highRisk2Minute", 0).coerceIn(0, 59)
         )
 
         val brands = mutableListOf<CigaretteBrandEntity>()
@@ -137,7 +159,8 @@ object BackupManager {
                     quantity = o.getInt("quantity").coerceAtLeast(1),
                     pricePerStickBdt = o.getDouble("pricePerStickBdt"),
                     totalCostBdt = o.getDouble("totalCostBdt"),
-                    note = o.optString("note", "")
+                    note = o.optString("note", ""),
+                    trigger = o.optString("trigger", "")
                 )
             )
         }
@@ -162,7 +185,8 @@ object BackupManager {
                 CravingVictoryEntity(
                     id = o.optLong("id", 0L),
                     timestampMs = o.getLong("timestampMs"),
-                    dateKey = o.getString("dateKey")
+                    dateKey = o.getString("dateKey"),
+                    trigger = o.optString("trigger", "")
                 )
             )
         }

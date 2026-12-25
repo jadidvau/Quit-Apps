@@ -6,10 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.AchievementBadges
 import com.example.data.local.AppLanguage
+import com.example.data.local.BadgeProgressState
 import com.example.data.local.CigaretteBrandEntity
+import com.example.data.local.CravingVictoryEntity
 import com.example.data.local.DailyTip
 import com.example.data.local.DailyTipsData
+import com.example.data.local.QuitPlanMode
 import com.example.data.local.SmokeLogEntity
 import com.example.data.local.ThemeMode
 import com.example.data.local.UserPrefsState
@@ -18,7 +22,7 @@ import com.example.data.remote.UpdateCheckOutcome
 import com.example.data.remote.UpdateCheckResult
 import com.example.data.repository.QuitSmokeRepository
 import com.example.notifications.ReminderWorker
-import java.io.File
+import com.example.widget.WidgetUpdater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -34,10 +39,19 @@ import java.util.Locale
 data class DailyChartPoint(
     val dateKey: String,
     val label: String,
+    val displayDate: String,
     val savedBdt: Double,
     val lostBdt: Double,
     val sticksSmoked: Int
 )
+
+data class TriggerStat(
+    val triggerId: String,
+    val slipCount: Int,
+    val victoryCount: Int
+) {
+    val total: Int get() = slipCount + victoryCount
+}
 
 sealed class UpdateUiState {
     data object Idle : UpdateUiState()
@@ -67,7 +81,7 @@ data class QuitSmokeUiState(
     val nowMs: Long = System.currentTimeMillis(),
     val streakSeconds: Long = 0L,
     val bestStreakSeconds: Long = 0L,
-    val dailyBaselineCostBdt: Double = 210.0,
+    val dailyBaselineCostBdt: Double = 230.0,
     val totalMoneySavedBdt: Double = 0.0,
     val totalSticksAvoided: Int = 0,
     val todaySticksSmoked: Int = 0,
@@ -77,6 +91,12 @@ data class QuitSmokeUiState(
     val weekSavedBdt: Double = 0.0,
     val monthSavedBdt: Double = 0.0,
     val cravingVictoriesCount: Int = 0,
+    val topTriggers: List<TriggerStat> = emptyList(),
+    val badges: List<BadgeProgressState> = AchievementBadges.evaluate(0L, 0.0),
+    val effectiveDailyCap: Int = 0,
+    val todaySticksRemaining: Int = 0,
+    val isUnderCapToday: Boolean = true,
+    val daysUnderCapThisWeek: Int = 0,
     val last7DaysChart: List<DailyChartPoint> = emptyList(),
     val last30DaysChart: List<DailyChartPoint> = emptyList(),
     val slipAnimTrigger: Int = 0,
@@ -90,7 +110,7 @@ private data class LiveInputs(
     val brands: List<CigaretteBrandEntity>,
     val logs: List<SmokeLogEntity>,
     val bookmarks: List<Int>,
-    val victories: Int
+    val victories: List<CravingVictoryEntity>
 )
 
 private data class TransientUi(
@@ -117,7 +137,7 @@ class MainViewModel(
         repository.brandsFlow,
         repository.allLogsFlow,
         repository.bookmarkedTipIndicesFlow,
-        repository.cravingVictoriesCountFlow
+        repository.allVictoriesFlow
     ) { prefs, brands, logs, bookmarks, victories ->
         LiveInputs(prefs, brands, logs, bookmarks, victories)
     }
@@ -143,6 +163,7 @@ class MainViewModel(
     init {
         viewModelScope.launch {
             repository.ensureSeededAndInitialized()
+            WidgetUpdater.refreshAll(getApplication())
         }
         viewModelScope.launch {
             while (true) {
@@ -157,7 +178,7 @@ class MainViewModel(
         val nowMs = tr.nowMs
         val selectedBrand = data.brands.firstOrNull { it.id == prefs.selectedBrandId }
             ?: data.brands.firstOrNull()
-        val pricePerStick = selectedBrand?.pricePerStickBdt ?: 21.0
+        val pricePerStick = selectedBrand?.pricePerStickBdt ?: 23.0
         val dailyBaselineCost = pricePerStick * prefs.dailyBaselineSticks
 
         val streakSeconds = ((nowMs - prefs.streakStartMs).coerceAtLeast(0L)) / 1000L
@@ -190,6 +211,40 @@ class MainViewModel(
         val weekSaved = chart7.sumOf { (it.savedBdt - it.lostBdt).coerceAtLeast(0.0) }
         val monthSaved = chart30.sumOf { (it.savedBdt - it.lostBdt).coerceAtLeast(0.0) }
 
+        // Top Triggers breakdown (slips vs resisted victories)
+        val slipTriggers = mutableMapOf<String, Int>()
+        val victoryTriggers = mutableMapOf<String, Int>()
+        data.logs.forEach { log ->
+            val key = log.trigger.trim()
+            if (key.isNotEmpty()) {
+                slipTriggers[key] = (slipTriggers[key] ?: 0) + 1
+            }
+        }
+        data.victories.forEach { v ->
+            val key = v.trigger.trim()
+            if (key.isNotEmpty()) {
+                victoryTriggers[key] = (victoryTriggers[key] ?: 0) + 1
+            }
+        }
+        val allTriggerIds = (slipTriggers.keys + victoryTriggers.keys)
+        val topTriggers = allTriggerIds.map { id ->
+            TriggerStat(
+                triggerId = id,
+                slipCount = slipTriggers[id] ?: 0,
+                victoryCount = victoryTriggers[id] ?: 0
+            )
+        }.sortedWith(compareByDescending<TriggerStat> { it.total }.thenByDescending { it.slipCount })
+
+        // Gradual Quit Mode metrics
+        val weeksElapsed = (quitElapsedMs / (7L * 86_400_000L)).toInt()
+        val effectiveCap = (prefs.gradualDailyCap - weeksElapsed * prefs.gradualWeeklyStepDown).coerceAtLeast(0)
+        val todayRemaining = (effectiveCap - todaySticksSmoked).coerceAtLeast(0)
+        val isUnderCap = todaySticksSmoked <= effectiveCap
+        val daysUnderCapWeek = chart7.count { it.sticksSmoked <= effectiveCap }
+
+        // Achievement Badges
+        val badges = AchievementBadges.evaluate(streakSeconds, netLifetimeSaved)
+
         return QuitSmokeUiState(
             prefs = prefs,
             brands = data.brands,
@@ -211,7 +266,13 @@ class MainViewModel(
             todayNetSavedBdt = todayNetSaved,
             weekSavedBdt = weekSaved,
             monthSavedBdt = monthSaved,
-            cravingVictoriesCount = data.victories,
+            cravingVictoriesCount = data.victories.size,
+            topTriggers = topTriggers,
+            badges = badges,
+            effectiveDailyCap = effectiveCap,
+            todaySticksRemaining = todayRemaining,
+            isUnderCapToday = isUnderCap,
+            daysUnderCapThisWeek = daysUnderCapWeek,
             last7DaysChart = chart7,
             last30DaysChart = chart30,
             slipAnimTrigger = tr.slipAnimTrigger,
@@ -229,6 +290,7 @@ class MainViewModel(
         logsByDay: Map<String, List<SmokeLogEntity>>
     ): List<DailyChartPoint> {
         val labelFormat = SimpleDateFormat(if (daysCount <= 7) "EEE" else "d", Locale.getDefault())
+        val displayFormat = SimpleDateFormat("MMM d", Locale.getDefault())
         val todayStart = startOfDayMs(nowMs)
         val result = mutableListOf<DailyChartPoint>()
         val cal = Calendar.getInstance()
@@ -256,6 +318,7 @@ class MainViewModel(
                 DailyChartPoint(
                     dateKey = dateKey,
                     label = labelFormat.format(Date(dayStart)),
+                    displayDate = displayFormat.format(Date(dayStart)),
                     savedBdt = saved,
                     lostBdt = lost,
                     sticksSmoked = sticks
@@ -275,11 +338,12 @@ class MainViewModel(
         }.timeInMillis
     }
 
-    fun logCigarette(brand: CigaretteBrandEntity, quantity: Int, note: String) {
+    fun logCigarette(brand: CigaretteBrandEntity, quantity: Int, note: String, trigger: String = "") {
         viewModelScope.launch {
-            repository.logCigarette(brand, quantity, note)
+            repository.logCigarette(brand, quantity, note, trigger)
             slipAnimTriggerFlow.value += 1
             nowMsFlow.value = System.currentTimeMillis()
+            WidgetUpdater.refreshAll(getApplication())
         }
     }
 
@@ -287,6 +351,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteSmokeLog(logId)
             nowMsFlow.value = System.currentTimeMillis()
+            WidgetUpdater.refreshAll(getApplication())
         }
     }
 
@@ -294,12 +359,13 @@ class MainViewModel(
         viewModelScope.launch {
             repository.gentleResetStreak(uiState.value.streakSeconds)
             nowMsFlow.value = System.currentTimeMillis()
+            WidgetUpdater.refreshAll(getApplication())
         }
     }
 
-    fun recordCravingVictory() {
+    fun recordCravingVictory(trigger: String = "") {
         viewModelScope.launch {
-            repository.recordCravingVictory()
+            repository.recordCravingVictory(trigger)
             celebrationAnimTriggerFlow.value += 1
         }
     }
@@ -316,29 +382,54 @@ class MainViewModel(
     }
 
     fun setDailyBaselineSticks(sticks: Int) {
-        viewModelScope.launch { repository.setDailyBaselineSticks(sticks) }
+        viewModelScope.launch {
+            repository.setDailyBaselineSticks(sticks)
+            WidgetUpdater.refreshAll(getApplication())
+        }
     }
 
     fun setQuitStartMs(timestampMs: Long) {
         viewModelScope.launch {
             repository.setQuitStartMs(timestampMs)
             nowMsFlow.value = System.currentTimeMillis()
+            WidgetUpdater.refreshAll(getApplication())
         }
     }
 
+    fun setQuitPlanMode(mode: QuitPlanMode) {
+        viewModelScope.launch { repository.setQuitPlanMode(mode) }
+    }
+
+    fun setGradualDailyCap(cap: Int) {
+        viewModelScope.launch { repository.setGradualDailyCap(cap) }
+    }
+
+    fun setGradualWeeklyStepDown(step: Int) {
+        viewModelScope.launch { repository.setGradualWeeklyStepDown(step) }
+    }
+
     fun selectDefaultBrand(brandId: Long) {
-        viewModelScope.launch { repository.selectDefaultBrand(brandId) }
+        viewModelScope.launch {
+            repository.selectDefaultBrand(brandId)
+            WidgetUpdater.refreshAll(getApplication())
+        }
     }
 
     fun addCustomBrand(name: String, tier: String, pricePerStick: Double, packSize: Int) {
         viewModelScope.launch {
             val id = repository.addBrand(name, tier, pricePerStick, packSize)
-            if (id > 0) repository.selectDefaultBrand(id)
+            if (id > 0) {
+                repository.selectDefaultBrand(id)
+                WidgetUpdater.refreshAll(getApplication())
+            }
         }
     }
 
     fun updateBrand(brand: CigaretteBrandEntity) {
-        viewModelScope.launch { repository.updateBrand(brand) }
+        viewModelScope.launch {
+            repository.updateBrand(brand)
+            WidgetUpdater.refreshAll(getApplication())
+        }
     }
 
     fun deleteBrand(brand: CigaretteBrandEntity) {
@@ -350,7 +441,10 @@ class MainViewModel(
     }
 
     fun setLanguage(language: AppLanguage) {
-        viewModelScope.launch { repository.setLanguage(language) }
+        viewModelScope.launch {
+            repository.setLanguage(language)
+            WidgetUpdater.refreshAll(getApplication())
+        }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
@@ -371,6 +465,13 @@ class MainViewModel(
         }
     }
 
+    fun setHighRiskReminder(slot: Int, enabled: Boolean, hour: Int, minute: Int) {
+        viewModelScope.launch {
+            repository.setHighRiskReminder(slot, enabled, hour, minute)
+            ReminderWorker.scheduleHighRiskReminder(getApplication(), slot, enabled, hour, minute)
+        }
+    }
+
     suspend fun exportBackupJson(): String = repository.exportBackupJson()
 
     fun importBackupJson(json: String, successMsg: String, errorMsg: String) {
@@ -378,6 +479,7 @@ class MainViewModel(
             val result = repository.importBackupJson(json)
             toastMessageFlow.value = if (result.isSuccess) successMsg else errorMsg
             nowMsFlow.value = System.currentTimeMillis()
+            WidgetUpdater.refreshAll(getApplication())
         }
     }
 

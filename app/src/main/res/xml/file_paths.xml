@@ -3,4 +3,7 @@
     <cache-path
         name="app_updates"
         path="updates/" />
+    <cache-path
+        name="milestone_shares"
+        path="shares/" />
 </paths>

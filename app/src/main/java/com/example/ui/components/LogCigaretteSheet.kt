@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
@@ -49,7 +51,7 @@ fun LogCigaretteSheet(
     brands: List<CigaretteBrandEntity>,
     defaultBrand: CigaretteBrandEntity?,
     onDismiss: () -> Unit,
-    onConfirm: (brand: CigaretteBrandEntity, quantity: Int, note: String) -> Unit
+    onConfirm: (brand: CigaretteBrandEntity, quantity: Int, note: String, trigger: String) -> Unit
 ) {
     val s = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -58,6 +60,7 @@ fun LogCigaretteSheet(
     }
     var quantity by remember { mutableIntStateOf(1) }
     var note by remember { mutableStateOf("") }
+    var selectedTrigger by remember { mutableStateOf("") }
 
     val cost = (selectedBrand?.pricePerStickBdt ?: 0.0) * quantity
 
@@ -70,6 +73,7 @@ fun LogCigaretteSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -177,6 +181,21 @@ fun LogCigaretteSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = s.triggerOptional,
+                style = MaterialTheme.typography.labelMedium,
+                color = QSTheme.colors.mutedInk
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TriggerChipsRow(
+                selectedTriggerId = selectedTrigger,
+                accentColor = QSTheme.colors.ember,
+                accentTint = QSTheme.colors.emberTint,
+                onSelect = { selectedTrigger = it }
+            )
+
             Spacer(modifier = Modifier.height(14.dp))
 
             OutlinedTextField(
@@ -223,7 +242,7 @@ fun LogCigaretteSheet(
             Button(
                 onClick = {
                     val b = selectedBrand ?: return@Button
-                    onConfirm(b, quantity, note)
+                    onConfirm(b, quantity, note, selectedTrigger)
                 },
                 enabled = selectedBrand != null,
                 modifier = Modifier

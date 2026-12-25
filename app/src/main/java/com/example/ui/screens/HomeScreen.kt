@@ -2,8 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,20 +23,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,19 +51,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.local.QuitPlanMode
+import com.example.data.local.TriggerCatalog
+import com.example.share.MilestoneShareData
+import com.example.share.MilestoneShareHelper
 import com.example.ui.components.AnimatedBdtCounter
 import com.example.ui.components.ClearingSmokeHeroCanvas
 import com.example.ui.components.EditorialCard
@@ -66,10 +82,13 @@ import com.example.ui.components.SlipEmberOverlay
 import com.example.ui.components.SpringProgressBar
 import com.example.ui.components.formatBdt
 import com.example.ui.components.formatCompactDuration
+import com.example.ui.components.rememberTimeOfDayAmbientTint
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.QSTheme
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.QuitSmokeUiState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,6 +98,7 @@ fun HomeScreen(
     state: QuitSmokeUiState,
     onOpenLogSlip: () -> Unit,
     onOpenCravingRescue: () -> Unit,
+    onQuickResisted: () -> Unit,
     onGentleReset: () -> Unit,
     onToggleTipBookmark: (Int) -> Unit,
     onSaveGoal: (String, Double) -> Unit,
@@ -86,7 +106,18 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val showCompactHeader by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 1 ||
+                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > 180)
+        }
+    }
+
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Saved, 1 = Smoked
     var showYesterdayTip by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
@@ -101,6 +132,8 @@ fun HomeScreen(
         streakDays < 7f -> s.airClearingDay3
         else -> s.airClearDay7
     }
+    val isDark = QSTheme.colors.isDark
+    val ambientTint = rememberTimeOfDayAmbientTint(isDark)
 
     val dailyGoal = state.dailyBaselineCostBdt.coerceAtLeast(1.0)
     val weeklyGoal = dailyGoal * 7.0
@@ -108,8 +141,43 @@ fun HomeScreen(
     val goalProgress = (state.totalMoneySavedBdt / state.prefs.savingsGoalAmountBdt).toFloat().coerceIn(0f, 1f)
     val goalRemaining = (state.prefs.savingsGoalAmountBdt - state.totalMoneySavedBdt).coerceAtLeast(0.0)
 
+    val shareHeroMilestone: () -> Unit = {
+        val days = state.streakSeconds / 86400L
+        val hours = (state.streakSeconds % 86400L) / 3600L
+        MilestoneShareHelper.shareMilestoneCard(
+            context,
+            MilestoneShareData(
+                title = if (s.isBn) "ধূমপানমুক্ত মাইলফলক" else "Smoke-Free Milestone",
+                streakDays = days,
+                streakHours = hours,
+                totalSavedBdt = state.totalMoneySavedBdt,
+                sticksAvoided = state.totalSticksAvoided,
+                isDark = isDark,
+                isBn = s.isBn
+            )
+        )
+    }
+
+    val shareGoalMilestone: () -> Unit = {
+        val days = state.streakSeconds / 86400L
+        val hours = (state.streakSeconds % 86400L) / 3600L
+        MilestoneShareHelper.shareMilestoneCard(
+            context,
+            MilestoneShareData(
+                title = state.prefs.savingsGoalTitle,
+                streakDays = days,
+                streakHours = hours,
+                totalSavedBdt = state.totalMoneySavedBdt,
+                sticksAvoided = state.totalSticksAvoided,
+                isDark = isDark,
+                isBn = s.isBn
+            )
+        )
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
@@ -164,7 +232,7 @@ fun HomeScreen(
                 }
             }
 
-            // Hero Card with Clearing Smoke Canvas + Streak + Live Money Saved/Lost
+            // Hero Card with Clearing Smoke Canvas + Time-of-Day Ambient Tone + Streak + Live Money Saved/Lost
             item {
                 AnimatedVisibility(
                     visible = appeared,
@@ -179,6 +247,7 @@ fun HomeScreen(
                         Box(modifier = Modifier.fillMaxWidth()) {
                             ClearingSmokeHeroCanvas(
                                 streakDays = streakDays,
+                                ambientTint = ambientTint,
                                 modifier = Modifier.matchParentSize()
                             )
                             SlipEmberOverlay(
@@ -265,9 +334,9 @@ fun HomeScreen(
 
                                 Spacer(modifier = Modifier.height(18.dp))
                                 HairlineDivider()
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
 
-                                // Live Streak Counter row
+                                // Live Streak Counter row + Share Milestone button
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,22 +357,29 @@ fun HomeScreen(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    TextButton(
-                                        onClick = { showResetDialog = true },
-                                        modifier = Modifier.testTag("gentle_reset_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = QSTheme.colors.mutedInk
-                                        )
-                                        Spacer(modifier = Modifier.size(4.dp))
-                                        Text(
-                                            text = s.gentleReset,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = QSTheme.colors.mutedInk
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = shareHeroMilestone,
+                                            modifier = Modifier.testTag("share_hero_milestone_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = s.shareMilestone,
+                                                tint = QSTheme.colors.emerald,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { showResetDialog = true },
+                                            modifier = Modifier.testTag("gentle_reset_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = s.gentleReset,
+                                                tint = QSTheme.colors.mutedInk,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -335,55 +411,111 @@ fun HomeScreen(
 
             // Primary Action Row: Craving Rescue + Discreet Log Cigarette
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (state.prefs.hapticFeedbackEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onOpenCravingRescue()
-                        },
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .height(50.dp)
-                            .testTag("craving_rescue_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = QSTheme.colors.emerald,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SelfImprovement,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(text = s.cravingRescue, maxLines = 1)
+                        Button(
+                            onClick = {
+                                if (state.prefs.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onOpenCravingRescue()
+                            },
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(50.dp)
+                                .testTag("craving_rescue_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = QSTheme.colors.emerald,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SelfImprovement,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(text = s.cravingRescue, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (state.prefs.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onOpenLogSlip()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("log_cigarette_button"),
+                            border = BorderStroke(1.dp, QSTheme.colors.ember.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = QSTheme.colors.ember
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(text = s.logCigarette, maxLines = 1)
+                        }
                     }
 
-                    OutlinedButton(
+                    // Quick one-tap "I Resisted It" action for instant celebration burst & double haptic
+                    Surface(
                         onClick = {
-                            if (state.prefs.hapticFeedbackEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                if (state.prefs.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    delay(90L)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onQuickResisted()
                             }
-                            onOpenLogSlip()
                         },
+                        shape = RoundedCornerShape(12.dp),
+                        color = QSTheme.colors.emeraldTint.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, QSTheme.colors.emerald.copy(alpha = 0.24f)),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("log_cigarette_button"),
-                        border = BorderStroke(1.dp, QSTheme.colors.ember.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = QSTheme.colors.ember
-                        ),
-                        shape = RoundedCornerShape(14.dp)
+                            .fillMaxWidth()
+                            .testTag("quick_resisted_button")
                     ) {
-                        Text(text = s.logCigarette, maxLines = 1)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircleOutline,
+                                contentDescription = null,
+                                tint = QSTheme.colors.emerald,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "${s.beatCraving}  •  ${state.cravingVictoriesCount}",
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                color = QSTheme.colors.emerald
+                            )
+                        }
                     }
+                }
+            }
+
+            // Gradual Quit Mode Daily Allowance Card
+            if (state.prefs.quitPlanMode == QuitPlanMode.GRADUAL) {
+                item {
+                    GradualAllowanceCard(
+                        smokedToday = state.todaySticksSmoked,
+                        dailyCap = state.effectiveDailyCap,
+                        remaining = state.todaySticksRemaining,
+                        isUnderCap = state.isUnderCapToday,
+                        daysUnderCapThisWeek = state.daysUnderCapThisWeek
+                    )
                 }
             }
 
@@ -413,7 +545,7 @@ fun HomeScreen(
                 }
             }
 
-            // Savings Goal Tracker Card
+            // Savings Goal Tracker Card (with Share button)
             item {
                 EditorialCard {
                     Row(
@@ -423,7 +555,8 @@ fun HomeScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -452,16 +585,29 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { showGoalDialog = true },
-                            modifier = Modifier.testTag("edit_goal_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = s.editGoal,
-                                tint = QSTheme.colors.mutedInk,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Row {
+                            IconButton(
+                                onClick = shareGoalMilestone,
+                                modifier = Modifier.testTag("share_goal_milestone_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = s.shareMilestone,
+                                    tint = QSTheme.colors.emerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { showGoalDialog = true },
+                                modifier = Modifier.testTag("edit_goal_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = s.editGoal,
+                                    tint = QSTheme.colors.mutedInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
@@ -577,6 +723,9 @@ fun HomeScreen(
                     val timeStr = remember(log.timestampMs) {
                         SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(log.timestampMs))
                     }
+                    val triggerLabel = remember(log.trigger, s.isBn) {
+                        if (log.trigger.isNotBlank()) TriggerCatalog.labelFor(log.trigger, s.isBn) else ""
+                    }
                     EditorialCard(contentPadding = 14.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -597,6 +746,21 @@ fun HomeScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = QSTheme.colors.mutedInk
                                 )
+                                if (triggerLabel.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(99.dp),
+                                        color = QSTheme.colors.emberTint,
+                                        border = BorderStroke(1.dp, QSTheme.colors.ember.copy(alpha = 0.25f))
+                                    ) {
+                                        Text(
+                                            text = triggerLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = QSTheme.colors.ember,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = "-${formatBdt(log.totalCostBdt)}",
@@ -620,7 +784,52 @@ fun HomeScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item { Spacer(modifier = Modifier.height(14.dp)) }
+        }
+
+        // Smooth collapsing sticky top bar fading in when scrolled past the hero card
+        AnimatedVisibility(
+            visible = showCompactHeader,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                tonalElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = s.appName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = QSTheme.colors.emeraldTint,
+                            border = BorderStroke(1.dp, QSTheme.colors.emerald.copy(alpha = 0.28f))
+                        ) {
+                            Text(
+                                text = formatBdt(state.totalMoneySavedBdt, decimals = 0),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                color = QSTheme.colors.emerald,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = QSTheme.colors.border)
+                }
+            }
         }
     }
 
@@ -658,6 +867,91 @@ fun HomeScreen(
                 onSaveGoal(title, amount)
             }
         )
+    }
+}
+
+@Composable
+private fun GradualAllowanceCard(
+    smokedToday: Int,
+    dailyCap: Int,
+    remaining: Int,
+    isUnderCap: Boolean,
+    daysUnderCapThisWeek: Int
+) {
+    val s = LocalAppStrings.current
+    val ringColor = if (isUnderCap) QSTheme.colors.emerald else QSTheme.colors.ember
+    val trackColor = QSTheme.colors.surfaceMuted
+    val ratio = if (dailyCap <= 0) {
+        if (smokedToday == 0) 0f else 1f
+    } else {
+        (smokedToday.toFloat() / dailyCap.toFloat()).coerceIn(0f, 1f)
+    }
+
+    EditorialCard(
+        borderColor = ringColor.copy(alpha = 0.28f),
+        contentPadding = 16.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(68.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = stroke
+                    )
+                    drawArc(
+                        color = ringColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * ratio,
+                        useCenter = false,
+                        style = stroke
+                    )
+                }
+                Text(
+                    text = "$smokedToday/$dailyCap",
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    color = ringColor
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = s.dailyAllowanceTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isUnderCap) {
+                        "$remaining ${s.sticksLeftToday}"
+                    } else {
+                        "${smokedToday - dailyCap} ${s.overCapToday}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = ringColor
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (isUnderCap) {
+                        "${s.underCapReward} • $daysUnderCapThisWeek/7"
+                    } else {
+                        "$daysUnderCapThisWeek/7"
+                    },
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = QSTheme.colors.mutedInk
+                )
+            }
+        }
     }
 }
 
