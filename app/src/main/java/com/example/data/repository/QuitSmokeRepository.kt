@@ -161,8 +161,15 @@ class QuitSmokeRepository(
         userPreferences.restoreFromBackup(payload.prefs)
     }
 
-    suspend fun checkForUpdates(currentVersionName: String): Result<UpdateCheckResult> =
+    suspend fun checkForUpdates(currentVersionName: String): com.example.data.remote.UpdateCheckOutcome =
         updateChecker.checkLatestRelease(currentVersionName)
+
+    suspend fun downloadUpdateApk(
+        context: android.content.Context,
+        url: String,
+        versionName: String,
+        onProgress: (Float) -> Unit
+    ): Result<java.io.File> = updateChecker.downloadApk(context, url, versionName, onProgress)
 
     companion object {
         fun formatDateKey(timestampMs: Long): String {

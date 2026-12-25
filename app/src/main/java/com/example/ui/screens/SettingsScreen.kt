@@ -33,17 +33,20 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,7 +99,11 @@ fun SettingsScreen(
     onEveningReminderChanged: (Boolean) -> Unit,
     onExportJson: suspend () -> String,
     onImportJson: (String, String, String) -> Unit,
-    onCheckUpdates: (String) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -547,11 +554,19 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        UpdateUiState.UpToDate -> {
+                        is UpdateUiState.UpToDate -> {
                             Text(
-                                text = s.upToDate,
+                                text = "You're on the latest version (v${up.version})",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = QSTheme.colors.emerald,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+                        UpdateUiState.NoReleaseYet -> {
+                            Text(
+                                text = "No published release yet",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = QSTheme.colors.mutedInk,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                         }
@@ -562,24 +577,19 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = QSTheme.colors.emerald
                                 )
-                                Text(
-                                    text = up.result.releaseNotes,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = QSTheme.colors.mutedInk
-                                )
                                 Button(
-                                    onClick = {
-                                        val target = up.result.apkDownloadUrl ?: up.result.releaseUrl
-                                        openUrlWithCustomTabs(context, target)
-                                    },
+                                    onClick = onOpenUpdateDialog,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = QSTheme.colors.emerald,
                                         contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("open_update_dialog_button")
                                 ) {
-                                    Text(s.openRelease)
+                                    Text(if (up.downloadedApk != null) "Install Update" else "Update Now")
                                 }
                             }
                         }
@@ -596,7 +606,7 @@ fun SettingsScreen(
 
                     if (state.updateState !is UpdateUiState.Available && state.updateState !is UpdateUiState.Checking) {
                         OutlinedButton(
-                            onClick = { onCheckUpdates(s.updateCheckFailed) },
+                            onClick = onCheckUpdates,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -615,6 +625,17 @@ fun SettingsScreen(
         }
     }
 
+    val availableUpdate = state.updateState as? UpdateUiState.Available
+    if (availableUpdate != null && availableUpdate.showDialog) {
+        UpdateAvailableDialog(
+            state = availableUpdate,
+            onDismiss = onDismissUpdateDialog,
+            onDownload = onDownloadUpdate,
+            onInstall = onInstallUpdate,
+            onOpenInBrowser = { openUrlWithCustomTabs(context, availableUpdate.result.releaseUrl) }
+        )
+    }
+
     if (showBrandSheet) {
         BrandCatalogSheet(
             brands = state.brands,
@@ -629,6 +650,124 @@ fun SettingsScreen(
             onDismiss = { showBrandSheet = false }
         )
     }
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    state: UpdateUiState.Available,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+    onOpenInBrowser: () -> Unit
+) {
+    val sizeMb = if (state.result.apkSizeBytes > 0L) {
+        String.format(Locale.US, " • %.1f MB", state.result.apkSizeBytes / (1024.0 * 1024.0))
+    } else ""
+
+    AlertDialog(
+        onDismissRequest = { if (!state.isDownloading) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "Update Available — v${state.result.latestVersion}",
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Installed: v${state.result.currentVersion}$sizeMb",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = QSTheme.colors.mutedInk
+                )
+                Text(
+                    text = state.result.releaseNotes,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (state.isDownloading) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (state.downloadProgress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { state.downloadProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = QSTheme.colors.emerald,
+                            trackColor = QSTheme.colors.surfaceMuted
+                        )
+                        Text(
+                            text = "Downloading… ${(state.downloadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = QSTheme.colors.emerald
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = QSTheme.colors.emerald,
+                            trackColor = QSTheme.colors.surfaceMuted
+                        )
+                        Text(
+                            text = "Downloading…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = QSTheme.colors.emerald
+                        )
+                    }
+                }
+                state.downloadError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QSTheme.colors.ember
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                state.downloadedApk != null -> {
+                    Button(
+                        onClick = onInstall,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = QSTheme.colors.emerald,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Install Update")
+                    }
+                }
+                state.result.apkDownloadUrl != null -> {
+                    Button(
+                        onClick = onDownload,
+                        enabled = !state.isDownloading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = QSTheme.colors.emerald,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(if (state.isDownloading) "Downloading..." else "Download & Install")
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onOpenInBrowser,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = QSTheme.colors.emerald,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Open Release")
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (!state.isDownloading) {
+                TextButton(onClick = onDismiss) { Text("Later") }
+            }
+        }
+    )
 }
 
 @Composable

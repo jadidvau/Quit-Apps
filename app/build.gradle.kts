@@ -12,12 +12,22 @@ android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
+  val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+  val ciVersionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
+
+  val releaseStorePath = (project.findProperty("RELEASE_STORE_FILE") as String?)
+    ?: System.getenv("RELEASE_STORE_FILE")
+    ?: System.getenv("KEYSTORE_PATH")
+    ?: "release.keystore"
+  val releaseKeystoreFile = file(releaseStorePath).takeIf { it.exists() }
+    ?: file("${rootDir}/my-upload-key.jks")
+
   defaultConfig {
     applicationId = "com.jadidmollik.quitsmoke"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = ciVersionCode
+    versionName = ciVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -29,11 +39,17 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      if (releaseKeystoreFile.exists()) {
+        storeFile = releaseKeystoreFile
+      }
+      storePassword = (project.findProperty("KEYSTORE_PASSWORD") as String?)
+        ?: System.getenv("KEYSTORE_PASSWORD")
+        ?: System.getenv("STORE_PASSWORD")
+      keyAlias = (project.findProperty("KEY_ALIAS") as String?)
+        ?: System.getenv("KEY_ALIAS")
+        ?: "upload"
+      keyPassword = (project.findProperty("KEY_PASSWORD") as String?)
+        ?: System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -48,9 +64,10 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      // Only apply release signing when the keystore file exists so local builds without secrets never break
+      if (releaseKeystoreFile.exists()) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in

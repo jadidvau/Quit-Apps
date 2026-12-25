@@ -265,7 +265,11 @@ private fun QuitSmokeRoot(
                             onEveningReminderChanged = { viewModel.setEveningReminder(it) },
                             onExportJson = { viewModel.exportBackupJson() },
                             onImportJson = { json, ok, err -> viewModel.importBackupJson(json, ok, err) },
-                            onCheckUpdates = { err -> viewModel.checkForUpdates(err) },
+                            onCheckUpdates = { viewModel.checkForUpdates() },
+                            onOpenUpdateDialog = { viewModel.reopenUpdateDialog() },
+                            onDismissUpdateDialog = { viewModel.dismissUpdateDialog() },
+                            onDownloadUpdate = { viewModel.downloadAndInstallUpdate() },
+                            onInstallUpdate = { viewModel.installDownloadedApk() },
                             onToast = { viewModel.showToast(it) }
                         )
                     }

@@ -13,9 +13,12 @@ import com.example.data.local.DailyTipsData
 import com.example.data.local.SmokeLogEntity
 import com.example.data.local.ThemeMode
 import com.example.data.local.UserPrefsState
+import com.example.data.remote.GitHubUpdateChecker
+import com.example.data.remote.UpdateCheckOutcome
 import com.example.data.remote.UpdateCheckResult
 import com.example.data.repository.QuitSmokeRepository
 import com.example.notifications.ReminderWorker
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,8 +42,16 @@ data class DailyChartPoint(
 sealed class UpdateUiState {
     data object Idle : UpdateUiState()
     data object Checking : UpdateUiState()
-    data object UpToDate : UpdateUiState()
-    data class Available(val result: UpdateCheckResult) : UpdateUiState()
+    data class UpToDate(val version: String) : UpdateUiState()
+    data object NoReleaseYet : UpdateUiState()
+    data class Available(
+        val result: UpdateCheckResult,
+        val showDialog: Boolean = true,
+        val isDownloading: Boolean = false,
+        val downloadProgress: Float = 0f,
+        val downloadedApk: File? = null,
+        val downloadError: String? = null
+    ) : UpdateUiState()
     data class Error(val message: String) : UpdateUiState()
 }
 
@@ -370,19 +381,92 @@ class MainViewModel(
         }
     }
 
-    fun checkForUpdates(errorMsg: String) {
+    fun checkForUpdates() {
         viewModelScope.launch {
             updateStateFlow.value = UpdateUiState.Checking
-            val res = repository.checkForUpdates(BuildConfig.VERSION_NAME)
-            res.onSuccess { info ->
-                updateStateFlow.value = if (info.isUpdateAvailable) {
-                    UpdateUiState.Available(info)
-                } else {
-                    UpdateUiState.UpToDate
+            when (val outcome = repository.checkForUpdates(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckOutcome.UpdateAvailable -> {
+                    updateStateFlow.value = UpdateUiState.Available(outcome.result, showDialog = true)
+                }
+                is UpdateCheckOutcome.UpToDate -> {
+                    updateStateFlow.value = UpdateUiState.UpToDate(outcome.version)
+                }
+                UpdateCheckOutcome.NoReleaseYet -> {
+                    updateStateFlow.value = UpdateUiState.NoReleaseYet
+                }
+                UpdateCheckOutcome.NetworkError -> {
+                    updateStateFlow.value = UpdateUiState.Error("Unable to reach GitHub right now")
+                }
+            }
+        }
+    }
+
+    fun reopenUpdateDialog() {
+        val current = updateStateFlow.value
+        if (current is UpdateUiState.Available) {
+            updateStateFlow.value = current.copy(showDialog = true, downloadError = null)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val current = updateStateFlow.value
+        if (current is UpdateUiState.Available && !current.isDownloading) {
+            updateStateFlow.value = current.copy(showDialog = false)
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val current = updateStateFlow.value as? UpdateUiState.Available ?: return
+        val apkUrl = current.result.apkDownloadUrl ?: return
+        if (current.isDownloading) return
+
+        viewModelScope.launch {
+            updateStateFlow.value = current.copy(
+                isDownloading = true,
+                downloadProgress = 0f,
+                downloadError = null,
+                showDialog = true
+            )
+            val result = repository.downloadUpdateApk(
+                context = getApplication(),
+                url = apkUrl,
+                versionName = current.result.latestVersion,
+                onProgress = { progress ->
+                    val latest = updateStateFlow.value as? UpdateUiState.Available ?: return@downloadUpdateApk
+                    updateStateFlow.value = latest.copy(downloadProgress = progress)
+                }
+            )
+            result.onSuccess { file ->
+                val latest = updateStateFlow.value as? UpdateUiState.Available ?: current
+                updateStateFlow.value = latest.copy(
+                    isDownloading = false,
+                    downloadProgress = 1f,
+                    downloadedApk = file
+                )
+                val launched = GitHubUpdateChecker.launchApkInstaller(getApplication(), file)
+                if (!launched) {
+                    toastMessageFlow.value = "Allow installing unknown apps, then tap Install Update."
                 }
             }.onFailure {
-                updateStateFlow.value = UpdateUiState.Error(errorMsg)
+                val latest = updateStateFlow.value as? UpdateUiState.Available ?: current
+                updateStateFlow.value = latest.copy(
+                    isDownloading = false,
+                    downloadError = "Download failed. Please try again."
+                )
             }
+        }
+    }
+
+    fun installDownloadedApk() {
+        val current = updateStateFlow.value as? UpdateUiState.Available ?: return
+        val file = current.downloadedApk ?: return
+        if (file.exists()) {
+            val launched = GitHubUpdateChecker.launchApkInstaller(getApplication(), file)
+            if (!launched) {
+                toastMessageFlow.value = "Allow installing unknown apps, then tap Install Update."
+            }
+        } else {
+            downloadAndInstallUpdate()
         }
     }
 
