@@ -1,3 +1,4 @@
+# Auto-build APK workflow for https://github.com/jadidvau/Quit-Apps
 name: Build QuitSmoke APK
 
 on:

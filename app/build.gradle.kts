@@ -20,6 +20,9 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    buildConfigField("String", "GITHUB_OWNER", "\"jadidvau\"")
+    buildConfigField("String", "GITHUB_REPO", "\"Quit-Apps\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

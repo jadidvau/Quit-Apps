@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -9,6 +10,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Headers
+import retrofit2.http.Path
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
@@ -28,9 +30,13 @@ data class GitHubReleaseResponse(
 )
 
 interface GitHubReleasesApi {
+    // Points to https://api.github.com/repos/jadidvau/Quit-Apps/releases/latest
     @Headers("Accept: application/vnd.github+json")
-    @GET("repos/jadidvau/quitsmoke/releases/latest")
-    suspend fun getLatestRelease(): GitHubReleaseResponse
+    @GET("repos/{owner}/{repo}/releases/latest")
+    suspend fun getLatestRelease(
+        @Path("owner") owner: String = BuildConfig.GITHUB_OWNER,
+        @Path("repo") repo: String = BuildConfig.GITHUB_REPO
+    ): GitHubReleaseResponse
 }
 
 data class UpdateCheckResult(
