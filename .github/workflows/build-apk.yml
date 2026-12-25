@@ -38,9 +38,15 @@ jobs:
         run: |
           VERSION_CODE=$(( GITHUB_RUN_NUMBER + 10 ))
           VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
-          COMMIT_MSG="$(git log -1 --pretty=%B | sed 's/`/\\`/g')"
+          RAW_COMMIT_MSG="$(git log -1 --pretty=%B)"
+          COMMIT_MSG="$(printf '%s' "$RAW_COMMIT_MSG" | sed 's/`/\\`/g')"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          {
+            echo "COMMIT_CHANGELOG<<EOF"
+            printf '%s\n' "$RAW_COMMIT_MSG"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
           {
             echo "RELEASE_BODY<<EOF"
             echo "QuitSmoke v${VERSION_NAME} (versionCode ${VERSION_CODE})"
@@ -87,11 +93,40 @@ jobs:
           cp "$APK_PATH" "QuitSmoke-v${VERSION_NAME}.apk"
           ls -lh "QuitSmoke-v${VERSION_NAME}.apk"
 
+      - name: Generate version.json
+        run: |
+          APK_FILE="QuitSmoke-v${VERSION_NAME}.apk"
+          APK_SIZE=$(stat -c%s "$APK_FILE")
+          export APK_SIZE
+          python3 - <<'PY'
+          import json, os
+
+          version_code = int(os.environ["VERSION_CODE"])
+          version_name = os.environ["VERSION_NAME"]
+          size_bytes = int(os.environ["APK_SIZE"])
+          changelog = os.environ.get("COMMIT_CHANGELOG", "").strip() or "Bug fixes and improvements."
+          apk_url = f"https://github.com/jadidvau/Quit-Apps/releases/download/v{version_name}/QuitSmoke-v{version_name}.apk"
+
+          payload = {
+              "versionCode": version_code,
+              "versionName": version_name,
+              "apkUrl": apk_url,
+              "changelog": changelog,
+              "sizeBytes": size_bytes,
+          }
+
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2, ensure_ascii=False)
+          print(json.dumps(payload, indent=2, ensure_ascii=False))
+          PY
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: QuitSmoke-v${{ env.VERSION_NAME }}
-          path: QuitSmoke-v${{ env.VERSION_NAME }}.apk
+          path: |
+            QuitSmoke-v${{ env.VERSION_NAME }}.apk
+            version.json
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -100,4 +135,6 @@ jobs:
           name: QuitSmoke v${{ env.VERSION_NAME }}
           make_latest: true
           body: ${{ env.RELEASE_BODY }}
-          files: QuitSmoke-v${{ env.VERSION_NAME }}.apk
+          files: |
+            QuitSmoke-v${{ env.VERSION_NAME }}.apk
+            version.json

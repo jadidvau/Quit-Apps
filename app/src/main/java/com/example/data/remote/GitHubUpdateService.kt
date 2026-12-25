@@ -18,8 +18,17 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
+data class VersionManifest(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+    val changelog: String,
+    val sizeBytes: Long
+)
+
 data class UpdateCheckResult(
     val latestVersion: String,
+    val latestVersionCode: Int,
     val currentVersion: String,
     val releaseNotes: String,
     val releaseUrl: String,
@@ -35,8 +44,10 @@ sealed class UpdateCheckOutcome {
 }
 
 /**
- * Reflection-free GitHub Releases updater using OkHttpClient + org.json.JSONObject.
- * Immune to R8/ProGuard metadata stripping in signed Release APKs.
+ * Zero-rate-limit GitHub Releases updater.
+ * Primary: static CDN asset https://github.com/jadidvau/Quit-Apps/releases/latest/download/version.json
+ * Secondary fallback: https://api.github.com/repos/jadidvau/Quit-Apps/releases/latest
+ * Reflection-free (OkHttp + org.json) so R8/ProGuard cannot break Release APKs.
  */
 class GitHubUpdateChecker {
 
@@ -55,42 +66,144 @@ class GitHubUpdateChecker {
 
     suspend fun checkLatestRelease(
         context: Context,
-        currentVersionName: String
+        currentVersionName: String,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
         if (!hasActiveNetwork(context)) {
             return@withContext UpdateCheckOutcome.Error("No internet connection")
         }
 
-        val apiUrl = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
-        try {
+        val cleanCurrent = currentVersionName.trimStart('v', 'V')
+
+        // 1. Primary: Static version.json on GitHub Releases CDN (no API rate limit)
+        val primaryOutcome = checkViaVersionJson(cleanCurrent, currentVersionCode)
+        if (primaryOutcome is UpdateCheckOutcome.UpdateAvailable ||
+            primaryOutcome is UpdateCheckOutcome.UpToDate
+        ) {
+            return@withContext primaryOutcome
+        }
+
+        // 2. Secondary fallback: api.github.com (only used when version.json is missing/unreachable)
+        val fallbackOutcome = checkViaGitHubApi(cleanCurrent)
+        return@withContext when (fallbackOutcome) {
+            is UpdateCheckOutcome.UpdateAvailable,
+            is UpdateCheckOutcome.UpToDate -> fallbackOutcome
+            UpdateCheckOutcome.NoReleaseYet -> primaryOutcome.takeIf { it is UpdateCheckOutcome.Error }
+                ?: UpdateCheckOutcome.NoReleaseYet
+            is UpdateCheckOutcome.Error -> {
+                // Prefer showing the primary CDN failure reason unless primary was just 404
+                if (primaryOutcome is UpdateCheckOutcome.Error) primaryOutcome else fallbackOutcome
+            }
+        }
+    }
+
+    private fun checkViaVersionJson(
+        cleanCurrent: String,
+        currentVersionCode: Int
+    ): UpdateCheckOutcome {
+        val versionJsonUrl =
+            "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest/download/version.json"
+        return try {
+            val request = Request.Builder()
+                .url(versionJsonUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Cache-Control", "no-cache")
+                .header("Accept", "application/json")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                if (code == 404) {
+                    return UpdateCheckOutcome.NoReleaseYet
+                }
+                if (!response.isSuccessful) {
+                    return UpdateCheckOutcome.Error("Update check failed (HTTP $code)")
+                }
+
+                val bodyString = response.body?.string().orEmpty()
+                if (bodyString.isBlank()) {
+                    return UpdateCheckOutcome.Error("Update check failed (Empty manifest)")
+                }
+
+                val manifest = parseVersionManifest(bodyString)
+                    ?: return UpdateCheckOutcome.Error("Update check failed (Invalid version.json)")
+
+                val remoteVersion = manifest.versionName.trimStart('v', 'V')
+                val isNewerByCode = manifest.versionCode > currentVersionCode
+                val isNewerBySemver = compareVersions(remoteVersion, cleanCurrent) > 0
+
+                if (isNewerByCode || isNewerBySemver) {
+                    val releasePageUrl =
+                        "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/tag/v$remoteVersion"
+                    UpdateCheckOutcome.UpdateAvailable(
+                        UpdateCheckResult(
+                            latestVersion = remoteVersion,
+                            latestVersionCode = manifest.versionCode,
+                            currentVersion = cleanCurrent,
+                            releaseNotes = manifest.changelog.ifBlank { "Bug fixes and improvements." },
+                            releaseUrl = releasePageUrl,
+                            apkDownloadUrl = manifest.apkUrl.ifBlank { null },
+                            apkSizeBytes = manifest.sizeBytes
+                        )
+                    )
+                } else {
+                    UpdateCheckOutcome.UpToDate(cleanCurrent)
+                }
+            }
+        } catch (e: Exception) {
+            val shortReason = e.javaClass.simpleName.ifBlank { "Network error" }
+            UpdateCheckOutcome.Error("Update check failed ($shortReason)")
+        }
+    }
+
+    private fun parseVersionManifest(rawJson: String): VersionManifest? {
+        return runCatching {
+            val json = JSONObject(rawJson)
+            val versionName = json.optString("versionName", "").trim()
+            val versionCode = json.optInt("versionCode", 0)
+            if (versionName.isEmpty() && versionCode <= 0) return null
+            VersionManifest(
+                versionCode = versionCode,
+                versionName = versionName.ifEmpty { "0.0.0" },
+                apkUrl = json.optString("apkUrl", "").trim(),
+                changelog = json.optString("changelog", "").trim(),
+                sizeBytes = json.optLong("sizeBytes", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    private fun checkViaGitHubApi(cleanCurrent: String): UpdateCheckOutcome {
+        val apiUrl =
+            "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+        return try {
             val request = Request.Builder()
                 .url(apiUrl)
                 .header("User-Agent", USER_AGENT)
+                .header("Cache-Control", "no-cache")
                 .header("Accept", ACCEPT_GITHUB_JSON)
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val code = response.code
                 if (code == 404) {
-                    return@withContext UpdateCheckOutcome.NoReleaseYet
+                    return UpdateCheckOutcome.NoReleaseYet
                 }
                 if (!response.isSuccessful) {
-                    return@withContext UpdateCheckOutcome.Error("Update check failed (HTTP $code)")
+                    return UpdateCheckOutcome.Error("Update check failed (HTTP $code)")
                 }
 
                 val bodyString = response.body?.string().orEmpty()
                 if (bodyString.isBlank()) {
-                    return@withContext UpdateCheckOutcome.Error("Update check failed (Empty response)")
+                    return UpdateCheckOutcome.Error("Update check failed (Empty response)")
                 }
 
                 val json = JSONObject(bodyString)
                 val tagName = json.optString("tag_name", "").trim()
                 if (tagName.isEmpty()) {
-                    return@withContext UpdateCheckOutcome.NoReleaseYet
+                    return UpdateCheckOutcome.NoReleaseYet
                 }
 
                 val remoteVersion = tagName.trimStart('v', 'V')
-                val cleanCurrent = currentVersionName.trimStart('v', 'V')
                 val releaseNotes = json.optString("body", "").ifBlank { "Bug fixes and improvements." }
                 val htmlUrl = json.optString(
                     "html_url",
@@ -116,6 +229,7 @@ class GitHubUpdateChecker {
                     UpdateCheckOutcome.UpdateAvailable(
                         UpdateCheckResult(
                             latestVersion = remoteVersion,
+                            latestVersionCode = 0,
                             currentVersion = cleanCurrent,
                             releaseNotes = releaseNotes,
                             releaseUrl = htmlUrl,
