@@ -1,0 +1,6 @@
+{
+  "name": "QuitSmoke",
+  "description": "A calm, minimalist quit-smoking and daily spending tracker designed for Bangladesh with BDT brand pricing, health recovery milestones, and subtle clearing smoke animations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

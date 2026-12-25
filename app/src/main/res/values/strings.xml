@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">QuitSmoke</string>
+    <string name="notif_channel_name">Daily QuitSmoke Reminders</string>
+    <string name="notif_channel_desc">Calm morning motivation and evening check-in reminders.</string>
+</resources>
