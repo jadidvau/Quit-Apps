@@ -67,12 +67,14 @@ import com.example.data.local.AppLanguage
 import com.example.data.local.CigaretteBrandEntity
 import com.example.data.local.QuitPlanMode
 import com.example.data.local.ThemeMode
+import com.example.data.local.ThemePalette
 import com.example.notifications.ReminderWorker
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.formatBdt
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.QSTheme
+import com.example.ui.theme.paletteSpec
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.QuitSmokeUiState
 import com.example.ui.viewmodel.UpdateUiState
@@ -99,6 +101,7 @@ fun SettingsScreen(
     onGradualDailyCapChanged: (Int) -> Unit,
     onGradualWeeklyStepDownChanged: (Int) -> Unit,
     onThemeChanged: (ThemeMode) -> Unit,
+    onPaletteChanged: (ThemePalette) -> Unit,
     onLanguageChanged: (AppLanguage) -> Unit,
     onHapticsChanged: (Boolean) -> Unit,
     onMorningReminderChanged: (Boolean) -> Unit,
@@ -502,6 +505,28 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f).testTag("theme_system_chip"),
                             onClick = { onThemeChanged(ThemeMode.SYSTEM) }
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HairlineDivider()
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = s.paletteLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemePalette.entries.forEach { palette ->
+                            PaletteSwatchCard(
+                                palette = palette,
+                                selected = state.prefs.themePalette == palette,
+                                isDarkPreview = QSTheme.colors.isDark,
+                                isBn = s.isBn,
+                                onClick = { onPaletteChanged(palette) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -929,6 +954,11 @@ private fun UpdateAvailableDialog(
                         color = QSTheme.colors.ember
                     )
                 }
+                Text(
+                    text = "Direct GitHub release signed by Jadid Mollik. If Play Protect asks, tap More details → Install anyway.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QSTheme.colors.mutedInk
+                )
             }
         },
         confirmButton = {
@@ -988,6 +1018,92 @@ private fun SectionLabel(text: String) {
         color = QSTheme.colors.mutedInk,
         modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
     )
+}
+
+@Composable
+private fun PaletteSwatchCard(
+    palette: ThemePalette,
+    selected: Boolean,
+    isDarkPreview: Boolean,
+    isBn: Boolean,
+    onClick: () -> Unit
+) {
+    val preview = paletteSpec(palette, isDarkPreview)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) QSTheme.colors.emeraldTint else QSTheme.colors.surfaceMuted.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) QSTheme.colors.emerald else QSTheme.colors.border
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("palette_${palette.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                // Miniature editorial palette swatch preview
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = preview.bg,
+                    border = BorderStroke(1.dp, preview.border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = preview.accent,
+                            modifier = Modifier.size(14.dp)
+                        ) {}
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = preview.loss,
+                            modifier = Modifier.size(11.dp)
+                        ) {}
+                        if (palette == ThemePalette.OBSIDIAN_MINT) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = preview.highlight,
+                                modifier = Modifier.size(11.dp)
+                            ) {}
+                        }
+                    }
+                }
+                Text(
+                    text = if (isBn) palette.displayNameBn else palette.displayNameEn,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (selected) QSTheme.colors.emerald else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (selected) {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = QSTheme.colors.emerald
+                ) {
+                    Text(
+                        text = if (isBn) "সক্রিয়" else "Active",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -27,6 +27,7 @@ object BackupManager {
             put("dailyBaselineSticks", payload.prefs.dailyBaselineSticks)
             put("selectedBrandId", payload.prefs.selectedBrandId)
             put("themeMode", payload.prefs.themeMode.name)
+            put("themePalette", payload.prefs.themePalette.name)
             put("language", payload.prefs.language.code)
             put("savingsGoalTitle", payload.prefs.savingsGoalTitle)
             put("savingsGoalAmountBdt", payload.prefs.savingsGoalAmountBdt)
@@ -109,6 +110,9 @@ object BackupManager {
             selectedBrandId = p.optLong("selectedBrandId", 1L),
             themeMode = runCatching { ThemeMode.valueOf(p.optString("themeMode", "LIGHT")) }
                 .getOrDefault(ThemeMode.LIGHT),
+            themePalette = runCatching {
+                ThemePalette.valueOf(p.optString("themePalette", ThemePalette.WARM_LINEN.name))
+            }.getOrDefault(ThemePalette.WARM_LINEN),
             language = if (p.optString("language") == AppLanguage.BN.code) AppLanguage.BN else AppLanguage.EN,
             savingsGoalTitle = p.optString("savingsGoalTitle", "New Headphones"),
             savingsGoalAmountBdt = p.optDouble("savingsGoalAmountBdt", 5000.0).coerceAtLeast(100.0),

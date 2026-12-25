@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_bg">#121413</color>
-    <color name="widget_border">#282C29</color>
-    <color name="widget_ink">#F2F1EC</color>
-    <color name="widget_muted">#9EA4A0</color>
-    <color name="widget_emerald">#3E8E72</color>
-    <color name="widget_badge_bg">#1B2B25</color>
+    <color name="widget_bg">#131210</color>
+    <color name="widget_border">#2C2A25</color>
+    <color name="widget_ink">#F2EFE9</color>
+    <color name="widget_muted">#9E9990</color>
+    <color name="widget_emerald">#4EBE96</color>
+    <color name="widget_badge_bg">#192A24</color>
 </resources>

@@ -16,6 +16,7 @@ import com.example.data.local.DailyTipsData
 import com.example.data.local.QuitPlanMode
 import com.example.data.local.SmokeLogEntity
 import com.example.data.local.ThemeMode
+import com.example.data.local.ThemePalette
 import com.example.data.local.UserPrefsState
 import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.remote.UpdateCheckOutcome
@@ -437,7 +438,17 @@ class MainViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { repository.setThemeMode(mode) }
+        viewModelScope.launch {
+            repository.setThemeMode(mode)
+            WidgetUpdater.refreshAll(getApplication())
+        }
+    }
+
+    fun setThemePalette(palette: ThemePalette) {
+        viewModelScope.launch {
+            repository.setThemePalette(palette)
+            WidgetUpdater.refreshAll(getApplication())
+        }
     }
 
     fun setLanguage(language: AppLanguage) {

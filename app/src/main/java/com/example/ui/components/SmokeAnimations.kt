@@ -60,8 +60,9 @@ fun rememberTimeOfDayAmbientTint(isDark: Boolean): Color {
 
 /**
  * Ambient hero background canvas:
- * Layered sinusoidal curling translucent smoke wisps that drift gently upward and thin into sunlit air,
- * tinted delicately by time of day.
+ * Ultra-refined feathered radial-gradient mist wisps (0.03..0.06 alpha max) drifting gently
+ * around the outer perimeter while keeping the center behind the currency figure razor-sharp.
+ * Progressively clears as streak grows: Day 0 subtle mist -> Day 3 faint wisps -> Day 7+ clear air with floating motes.
  */
 @Composable
 fun ClearingSmokeHeroCanvas(
@@ -72,7 +73,8 @@ fun ClearingSmokeHeroCanvas(
     val reducedMotion = rememberReducedMotion()
     val isDark = QSTheme.colors.isDark
     val emerald = QSTheme.colors.emerald
-    val hazeBaseColor = if (isDark) Color(0xFFDDE2DF) else Color(0xFF5D6662)
+    val highlight = QSTheme.colors.highlight
+    val hazeBaseColor = if (isDark) Color(0xFFD8DFDC) else Color(0xFF56605D)
 
     val phase = if (reducedMotion) {
         0f
@@ -82,7 +84,7 @@ fun ClearingSmokeHeroCanvas(
             initialValue = 0f,
             targetValue = (2f * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16000, easing = LinearEasing),
+                animation = tween(durationMillis = 22000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "smoke_phase"
@@ -90,69 +92,112 @@ fun ClearingSmokeHeroCanvas(
         p
     }
 
-    val smokeDensity = (1f - (streakDays / 7f)).coerceIn(0.06f, 1f)
-    val moteVisibility = ((streakDays - 2.5f) / 4.5f).coerceIn(0f, 1f)
+    // Day 0 -> 1.0, Day 3 -> ~0.5, Day 7+ -> minimal serene clear air
+    val smokeDensity = (1f - (streakDays / 7f)).coerceIn(0.0f, 1f)
+    val moteVisibility = ((streakDays - 2.0f) / 5.0f).coerceIn(0f, 1f)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
-        // Time-of-day atmospheric wash
+        // Delicate time-of-day atmospheric wash along top edge fading to transparent
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    if (ambientTint == Color.Transparent) emerald.copy(alpha = if (isDark) 0.09f else 0.06f) else ambientTint,
+                    if (ambientTint == Color.Transparent) {
+                        emerald.copy(alpha = if (isDark) 0.06f else 0.045f)
+                    } else {
+                        ambientTint.copy(alpha = ambientTint.alpha * 0.65f)
+                    },
                     Color.Transparent
                 ),
                 startY = 0f,
-                endY = h
+                endY = h * 0.72f
             )
         )
 
-        // Sinusoidal curling smoke wisps
-        val wispCount = 5
-        for (i in 0 until wispCount) {
-            val baseAlpha = (0.045f + (i % 3) * 0.025f) * smokeDensity
-            if (baseAlpha < 0.004f) continue
-
-            val path = Path()
-            val startX = w * (0.14f + i * 0.19f)
-            val amplitude = w * (0.035f + (i % 2) * 0.022f)
-            val freq = 2.1f + (i % 3) * 0.55f
-            val speedOffset = phase + i * 1.15f
-            val steps = 28
-
-            for (s in 0..steps) {
-                val t = s / steps.toFloat()
-                val y = h * (1.06f - t * 1.18f)
-                val curl = sin(t * freq * PI.toFloat() + speedOffset) * amplitude * (0.5f + t * 0.7f)
-                val drift = cos(t * 1.6f + speedOffset * 0.7f) * w * 0.015f
-                val x = startX + curl + drift
-                if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-
-            drawPath(
-                path = path,
-                color = hazeBaseColor.copy(alpha = baseAlpha.coerceAtMost(0.12f)),
-                style = Stroke(
-                    width = (18f + (i % 3) * 14f) * (0.55f + 0.45f * smokeDensity),
-                    cap = StrokeCap.Round
-                )
+        // Feathered radial-gradient mist puffs orbiting outer edges (never cutting through the hero ৳ counter)
+        if (smokeDensity > 0.02f) {
+            data class WispAnchor(
+                val baseX: Float,
+                val baseY: Float,
+                val radiusX: Float,
+                val driftX: Float,
+                val driftY: Float,
+                val maxAlpha: Float,
+                val phaseOffset: Float
             )
+
+            val anchors = listOf(
+                // Upper-right & top corner wisps
+                WispAnchor(0.88f, 0.14f, 0.42f, 0.055f, 0.025f, 0.055f, 0.0f),
+                WispAnchor(0.14f, 0.18f, 0.36f, 0.045f, 0.020f, 0.042f, 1.4f),
+                // Outer side gentle clouds
+                WispAnchor(0.96f, 0.56f, 0.38f, 0.040f, 0.030f, 0.045f, 2.7f),
+                WispAnchor(0.05f, 0.64f, 0.35f, 0.035f, 0.025f, 0.036f, 4.1f),
+                // Subtle bottom corner mist
+                WispAnchor(0.76f, 0.92f, 0.44f, 0.050f, 0.020f, 0.048f, 5.0f),
+                WispAnchor(0.24f, 0.94f, 0.40f, 0.045f, 0.018f, 0.032f, 3.3f)
+            )
+
+            anchors.forEach { a ->
+                val cx = w * (a.baseX + sin(phase + a.phaseOffset) * a.driftX)
+                val cy = h * (a.baseY + cos(phase * 0.7f + a.phaseOffset) * a.driftY)
+                val r = maxOf(w, h) * a.radiusX
+                val peakAlpha = (a.maxAlpha * smokeDensity).coerceIn(0f, 0.06f)
+                if (peakAlpha > 0.002f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                hazeBaseColor.copy(alpha = peakAlpha),
+                                hazeBaseColor.copy(alpha = peakAlpha * 0.38f),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, cy),
+                            radius = r
+                        ),
+                        radius = r,
+                        center = Offset(cx, cy)
+                    )
+                }
+            }
         }
 
-        // Soft floating sunlight motes appearing as air clears (Day 3 -> Day 7+)
+        // Subtle emerald/highlight ambient corner glow emerging as air clears
+        val clearGlowAlpha = (0.04f + 0.045f * moteVisibility)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    emerald.copy(alpha = clearGlowAlpha),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.92f, h * 0.08f),
+                radius = maxOf(w, h) * 0.56f
+            ),
+            radius = maxOf(w, h) * 0.56f,
+            center = Offset(w * 0.92f, h * 0.08f)
+        )
+
+        // Delicate floating motes appearing from Day 3 -> Day 7+ (staying mostly around margins)
         if (moteVisibility > 0.02f) {
-            val moteCount = 12
-            val moteColor = if (isDark) SunMoteGold else emerald
+            val moteCount = 10
+            val moteColor = if (isDark) highlight else emerald
             for (m in 0 until moteCount) {
-                val seedX = ((m * 73) % 100) / 100f
-                val seedY = ((m * 41) % 100) / 100f
-                val x = w * seedX + sin(phase + m * 0.9f) * 14f
-                val rawY = (seedY - (phase / (2f * PI.toFloat())) * 0.35f + 1f) % 1f
+                val isLeft = m % 2 == 0
+                val seedX = if (isLeft) {
+                    0.05f + ((m * 17) % 18) / 100f
+                } else {
+                    0.77f + ((m * 19) % 18) / 100f
+                }
+                val seedY = ((m * 41) % 92) / 100f + 0.04f
+                val x = w * seedX + sin(phase + m * 1.05f) * 10f
+                val rawY = (seedY - (phase / (2f * PI.toFloat())) * 0.16f + 1f) % 1f
                 val y = h * rawY
-                val radius = 2.5f + (m % 3) * 1.8f
-                val alpha = (0.14f + 0.12f * sin(phase * 2f + m).coerceAtLeast(0f)) * moteVisibility
+                // Soft top/bottom edge fade so motes never pop sharply at card edges
+                val edgeFade = (minOf(rawY, 1f - rawY) / 0.18f).coerceIn(0f, 1f)
+                val radius = 2.0f + (m % 3) * 1.4f
+                val alpha = (0.11f + 0.10f * sin(phase * 2f + m).coerceAtLeast(0f)) *
+                    moteVisibility * edgeFade
 
                 drawCircle(
                     color = moteColor.copy(alpha = alpha),

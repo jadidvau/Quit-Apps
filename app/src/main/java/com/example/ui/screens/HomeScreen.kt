@@ -300,15 +300,15 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = QSTheme.colors.mutedInk
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     AnimatedBdtCounter(
                                         valueText = formatBdt(state.totalMoneySavedBdt, decimals = 2),
                                         style = MaterialTheme.typography.displayLarge,
                                         color = QSTheme.colors.emerald
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = "${s.netToday}: ${formatBdt(state.todayNetSavedBdt, decimals = 1)}",
+                                        text = "${s.netToday}: ${formatBdt(state.todayNetSavedBdt, decimals = 2)}",
                                         style = MaterialTheme.typography.bodyMedium.tabular(),
                                         color = if (state.todayNetSavedBdt >= 0) QSTheme.colors.emerald else QSTheme.colors.ember
                                     )
@@ -318,13 +318,13 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = QSTheme.colors.mutedInk
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     AnimatedBdtCounter(
-                                        valueText = formatBdt(state.todayMoneyLostBdt),
+                                        valueText = formatBdt(state.todayMoneyLostBdt, decimals = 2),
                                         style = MaterialTheme.typography.displayLarge,
                                         color = if (state.todayMoneyLostBdt > 0) QSTheme.colors.ember else MaterialTheme.colorScheme.onSurface
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     Text(
                                         text = "${s.smokedToday}: ${state.todaySticksSmoked} ${s.sticksUnit}",
                                         style = MaterialTheme.typography.bodyMedium.tabular(),
@@ -332,9 +332,9 @@ fun HomeScreen(
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(18.dp))
+                                Spacer(modifier = Modifier.height(22.dp))
                                 HairlineDivider()
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
 
                                 // Live Streak Counter row + Share Milestone button
                                 Row(
@@ -411,7 +411,7 @@ fun HomeScreen(
 
             // Primary Action Row: Craving Rescue + Discreet Log Cigarette
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -425,12 +425,13 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .weight(1.1f)
-                                .height(50.dp)
+                                .height(54.dp)
                                 .testTag("craving_rescue_button"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = QSTheme.colors.emerald,
-                                contentColor = Color.White
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(
@@ -451,12 +452,13 @@ fun HomeScreen(
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(54.dp)
                                 .testTag("log_cigarette_button"),
                             border = BorderStroke(1.dp, QSTheme.colors.ember.copy(alpha = 0.45f)),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = QSTheme.colors.ember
                             ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Text(text = s.logCigarette, maxLines = 1)
@@ -475,9 +477,9 @@ fun HomeScreen(
                                 onQuickResisted()
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        color = QSTheme.colors.emeraldTint.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, QSTheme.colors.emerald.copy(alpha = 0.24f)),
+                        shape = RoundedCornerShape(14.dp),
+                        color = QSTheme.colors.emeraldTint.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, QSTheme.colors.emerald.copy(alpha = 0.26f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_resisted_button")
@@ -485,7 +487,7 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -493,9 +495,9 @@ fun HomeScreen(
                                 imageVector = Icons.Rounded.CheckCircleOutline,
                                 contentDescription = null,
                                 tint = QSTheme.colors.emerald,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.size(6.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
                             Text(
                                 text = "${s.beatCraving}  •  ${state.cravingVictoriesCount}",
                                 style = MaterialTheme.typography.labelLarge.tabular(),
@@ -524,22 +526,22 @@ fun HomeScreen(
                 EditorialCard {
                     ProgressRow(
                         label = s.dailyProgress,
-                        current = formatBdt(state.todayNetSavedBdt.coerceAtLeast(0.0)),
-                        target = formatBdt(dailyGoal),
+                        current = formatBdt(state.todayNetSavedBdt.coerceAtLeast(0.0), decimals = 2),
+                        target = formatBdt(dailyGoal, decimals = 2),
                         progress = (state.todayNetSavedBdt / dailyGoal).toFloat().coerceIn(0f, 1f)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     ProgressRow(
                         label = s.weeklyProgress,
-                        current = formatBdt(state.weekSavedBdt),
-                        target = formatBdt(weeklyGoal),
+                        current = formatBdt(state.weekSavedBdt, decimals = 2),
+                        target = formatBdt(weeklyGoal, decimals = 2),
                         progress = (state.weekSavedBdt / weeklyGoal).toFloat().coerceIn(0f, 1f)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     ProgressRow(
                         label = s.monthlyProgress,
-                        current = formatBdt(state.monthSavedBdt),
-                        target = formatBdt(monthlyGoal),
+                        current = formatBdt(state.monthSavedBdt, decimals = 2),
+                        target = formatBdt(monthlyGoal, decimals = 2),
                         progress = (state.monthSavedBdt / monthlyGoal).toFloat().coerceIn(0f, 1f)
                     )
                 }
@@ -619,12 +621,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${(goalProgress * 100).toInt()}% • ${formatBdt(state.totalMoneySavedBdt)}",
+                            text = "${(goalProgress * 100).toInt()}% • ${formatBdt(state.totalMoneySavedBdt, decimals = 2)}",
                             style = MaterialTheme.typography.labelMedium.tabular(),
                             color = QSTheme.colors.emerald
                         )
                         Text(
-                            text = if (goalRemaining <= 0.0) s.goalReached else "${formatBdt(goalRemaining)} ${s.remaining}",
+                            text = if (goalRemaining <= 0.0) s.goalReached else "${formatBdt(goalRemaining, decimals = 2)} ${s.remaining}",
                             style = MaterialTheme.typography.labelMedium.tabular(),
                             color = QSTheme.colors.mutedInk
                         )
@@ -820,7 +822,7 @@ fun HomeScreen(
                             border = BorderStroke(1.dp, QSTheme.colors.emerald.copy(alpha = 0.28f))
                         ) {
                             Text(
-                                text = formatBdt(state.totalMoneySavedBdt, decimals = 0),
+                                text = formatBdt(state.totalMoneySavedBdt, decimals = 2),
                                 style = MaterialTheme.typography.labelLarge.tabular(),
                                 color = QSTheme.colors.emerald,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)

@@ -92,7 +92,10 @@ class MainActivity : ComponentActivity() {
             val deepLinkCount by openCravingRescueTrigger.collectAsStateWithLifecycle()
             val strings = remember(state.prefs.language) { stringsFor(state.prefs.language) }
 
-            QuitSmokeTheme(themeMode = state.prefs.themeMode) {
+            QuitSmokeTheme(
+                themeMode = state.prefs.themeMode,
+                themePalette = state.prefs.themePalette
+            ) {
                 CompositionLocalProvider(LocalAppStrings provides strings) {
                     QuitSmokeRoot(
                         viewModel = viewModel,
@@ -256,6 +259,7 @@ private fun QuitSmokeRoot(
                             onGradualDailyCapChanged = { viewModel.setGradualDailyCap(it) },
                             onGradualWeeklyStepDownChanged = { viewModel.setGradualWeeklyStepDown(it) },
                             onThemeChanged = { viewModel.setThemeMode(it) },
+                            onPaletteChanged = { viewModel.setThemePalette(it) },
                             onLanguageChanged = { viewModel.setLanguage(it) },
                             onHapticsChanged = { viewModel.setHapticsEnabled(it) },
                             onMorningReminderChanged = { viewModel.setMorningReminder(it) },

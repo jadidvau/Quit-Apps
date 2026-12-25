@@ -128,7 +128,8 @@ object MilestoneShareHelper {
 
         // Hero Money Saved (৳)
         val nf = NumberFormat.getIntegerInstance(Locale.US)
-        val moneyText = "৳${nf.format(data.totalSavedBdt.roundToLong())}"
+        val moneyFmt = java.text.DecimalFormat("#,##0.00")
+        val moneyText = "৳${moneyFmt.format(data.totalSavedBdt)}"
         textPaint.apply {
             color = emerald
             textSize = 132f

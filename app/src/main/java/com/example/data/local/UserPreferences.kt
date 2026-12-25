@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "quitsmoke_prefs")
 
 enum class ThemeMode { LIGHT, DARK, SYSTEM }
+enum class ThemePalette(val displayNameEn: String, val displayNameBn: String) {
+    WARM_LINEN("Warm Linen & Pine", "ওয়ার্ম লিনেন ও পাইন"),
+    OBSIDIAN_MINT("Obsidian & Mint", "অবসিডিয়ান ও মিন্ট"),
+    NORDIC_SLATE("Nordic Slate & Teal", "নর্ডিক স্লেট ও টিল")
+}
 enum class AppLanguage(val code: String) { EN("en"), BN("bn") }
 enum class QuitPlanMode { COLD_TURKEY, GRADUAL }
 
@@ -27,6 +32,7 @@ data class UserPrefsState(
     val dailyBaselineSticks: Int = 10,
     val selectedBrandId: Long = 1L,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val themePalette: ThemePalette = ThemePalette.WARM_LINEN,
     val language: AppLanguage = AppLanguage.EN,
     val savingsGoalTitle: String = "New Headphones",
     val savingsGoalAmountBdt: Double = 5000.0,
@@ -56,6 +62,7 @@ class UserPreferences(private val context: Context) {
         val DAILY_BASELINE_STICKS = intPreferencesKey("daily_baseline_sticks")
         val SELECTED_BRAND_ID = longPreferencesKey("selected_brand_id")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val LANGUAGE = stringPreferencesKey("language")
         val SAVINGS_GOAL_TITLE = stringPreferencesKey("savings_goal_title")
         val SAVINGS_GOAL_AMOUNT_BDT = doublePreferencesKey("savings_goal_amount_bdt")
@@ -88,6 +95,9 @@ class UserPreferences(private val context: Context) {
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name)
             }.getOrDefault(ThemeMode.LIGHT),
+            themePalette = runCatching {
+                ThemePalette.valueOf(prefs[Keys.THEME_PALETTE] ?: ThemePalette.WARM_LINEN.name)
+            }.getOrDefault(ThemePalette.WARM_LINEN),
             language = if (prefs[Keys.LANGUAGE] == AppLanguage.BN.code) AppLanguage.BN else AppLanguage.EN,
             savingsGoalTitle = prefs[Keys.SAVINGS_GOAL_TITLE] ?: "New Headphones",
             savingsGoalAmountBdt = (prefs[Keys.SAVINGS_GOAL_AMOUNT_BDT] ?: 5000.0).coerceAtLeast(100.0),
@@ -120,6 +130,7 @@ class UserPreferences(private val context: Context) {
                 prefs[Keys.DAILY_BASELINE_STICKS] = 10
                 prefs[Keys.SELECTED_BRAND_ID] = 1L
                 prefs[Keys.THEME_MODE] = ThemeMode.LIGHT.name
+                prefs[Keys.THEME_PALETTE] = ThemePalette.WARM_LINEN.name
                 prefs[Keys.LANGUAGE] = AppLanguage.EN.code
                 prefs[Keys.SAVINGS_GOAL_TITLE] = "New Headphones"
                 prefs[Keys.SAVINGS_GOAL_AMOUNT_BDT] = 5000.0
@@ -184,6 +195,12 @@ class UserPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setThemePalette(palette: ThemePalette) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_PALETTE] = palette.name
+        }
+    }
+
     suspend fun setLanguage(language: AppLanguage) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = language.code
@@ -243,6 +260,7 @@ class UserPreferences(private val context: Context) {
             prefs[Keys.DAILY_BASELINE_STICKS] = state.dailyBaselineSticks.coerceIn(1, 100)
             prefs[Keys.SELECTED_BRAND_ID] = state.selectedBrandId
             prefs[Keys.THEME_MODE] = state.themeMode.name
+            prefs[Keys.THEME_PALETTE] = state.themePalette.name
             prefs[Keys.LANGUAGE] = state.language.code
             prefs[Keys.SAVINGS_GOAL_TITLE] = state.savingsGoalTitle
             prefs[Keys.SAVINGS_GOAL_AMOUNT_BDT] = state.savingsGoalAmountBdt.coerceAtLeast(100.0)

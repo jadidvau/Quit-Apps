@@ -13,6 +13,7 @@ import com.example.data.local.QuitPlanMode
 import com.example.data.local.SmokeLogDao
 import com.example.data.local.SmokeLogEntity
 import com.example.data.local.ThemeMode
+import com.example.data.local.ThemePalette
 import com.example.data.local.TipBookmarkDao
 import com.example.data.local.TipBookmarkEntity
 import com.example.data.local.UserPreferences
@@ -184,6 +185,8 @@ class QuitSmokeRepository(
 
     suspend fun setThemeMode(mode: ThemeMode) = userPreferences.setThemeMode(mode)
 
+    suspend fun setThemePalette(palette: ThemePalette) = userPreferences.setThemePalette(palette)
+
     suspend fun setLanguage(language: AppLanguage) = userPreferences.setLanguage(language)
 
     suspend fun setSavingsGoal(title: String, amountBdt: Double) =
@@ -286,7 +289,9 @@ class QuitSmokeRepository(
             streakHours = (streakSec % 86400L) / 3600L,
             totalSavedBdt = totalSaved,
             sticksAvoided = avoided,
-            isBn = prefs.language == AppLanguage.BN
+            isBn = prefs.language == AppLanguage.BN,
+            themeMode = prefs.themeMode,
+            themePalette = prefs.themePalette
         )
     }
 
@@ -302,5 +307,7 @@ data class WidgetSnapshot(
     val streakHours: Long,
     val totalSavedBdt: Double,
     val sticksAvoided: Int,
-    val isBn: Boolean
+    val isBn: Boolean,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val themePalette: ThemePalette = ThemePalette.WARM_LINEN
 )

@@ -135,13 +135,13 @@ fun AnalyticsScreen(
                     ) {
                         KpiCard(
                             label = s.netSavedLabel,
-                            value = formatBdt(rangeNet),
+                            value = formatBdt(rangeNet, decimals = 2),
                             valueColor = QSTheme.colors.emerald,
                             modifier = Modifier.weight(1f)
                         )
                         KpiCard(
                             label = s.moneyLostToday.replace("Today", "").replace("আজ ", "").trim(),
-                            value = formatBdt(rangeLost),
+                            value = formatBdt(rangeLost, decimals = 2),
                             valueColor = if (rangeLost > 0) QSTheme.colors.ember else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
@@ -480,12 +480,12 @@ private fun SavedVsLostBarChart(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "+${formatBdt(pt.savedBdt)}",
+                                text = "+${formatBdt(pt.savedBdt, decimals = 2)}",
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                                 color = emerald
                             )
                             Text(
-                                text = "-${formatBdt(pt.lostBdt)}",
+                                text = "-${formatBdt(pt.lostBdt, decimals = 2)}",
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                                 color = if (pt.lostBdt > 0) ember else QSTheme.colors.mutedInk
                             )
