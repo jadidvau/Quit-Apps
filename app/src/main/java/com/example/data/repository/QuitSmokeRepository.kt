@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.content.Context
 import com.example.data.local.AppLanguage
 import com.example.data.local.BackupManager
 import com.example.data.local.BackupPayload
@@ -16,9 +17,12 @@ import com.example.data.local.TipBookmarkEntity
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPrefsState
 import com.example.data.remote.GitHubUpdateChecker
-import com.example.data.remote.UpdateCheckResult
+import com.example.data.remote.UpdateCheckOutcome
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,21 +35,81 @@ class QuitSmokeRepository(
     private val userPreferences: UserPreferences,
     private val updateChecker: GitHubUpdateChecker
 ) {
+    private val seedMutex = Mutex()
+
     val prefsFlow: Flow<UserPrefsState> = userPreferences.prefsFlow
     val brandsFlow: Flow<List<CigaretteBrandEntity>> = brandDao.observeAllBrands()
     val allLogsFlow: Flow<List<SmokeLogEntity>> = smokeLogDao.observeAllLogs()
     val bookmarkedTipIndicesFlow: Flow<List<Int>> = tipBookmarkDao.observeBookmarkedIndices()
     val cravingVictoriesCountFlow: Flow<Int> = cravingVictoryDao.observeVictoryCount()
 
-    suspend fun ensureSeededAndInitialized() {
-        if (brandDao.getCount() == 0) {
-            brandDao.insertAll(BrandSeedData.defaultBrands)
-        }
+    suspend fun ensureSeededAndInitialized() = seedMutex.withLock {
         userPreferences.ensureInitialized()
-        // Point selected brand to first real DB row if invalid
+
         val prefs = userPreferences.prefsFlow.first()
-        val existing = brandDao.getBrandById(prefs.selectedBrandId)
-        if (existing == null) {
+        var currentSelectedId = prefs.selectedBrandId
+        val existingBrands = brandDao.getAllBrandsOnce()
+
+        if (existingBrands.isEmpty()) {
+            brandDao.insertAll(BrandSeedData.defaultBrands)
+            userPreferences.markBrandsV2Synced()
+        } else {
+            // 1. Always deduplicate case-insensitively keeping lowest ID (preserves custom brands & logs)
+            val keptByNormName = mutableMapOf<String, CigaretteBrandEntity>()
+            val sorted = existingBrands.sortedBy { it.id }
+            for (brand in sorted) {
+                val key = BrandSeedData.normalizeName(brand.name)
+                val kept = keptByNormName[key]
+                if (kept == null) {
+                    val trimmedName = brand.name.trim()
+                    if (trimmedName != brand.name) {
+                        val cleaned = brand.copy(name = trimmedName)
+                        brandDao.updateBrand(cleaned)
+                        keptByNormName[key] = cleaned
+                    } else {
+                        keptByNormName[key] = brand
+                    }
+                } else {
+                    // Remap selected brand if pointing at the duplicate being removed
+                    if (currentSelectedId == brand.id) {
+                        currentSelectedId = kept.id
+                        userPreferences.setSelectedBrandId(kept.id)
+                    }
+                    brandDao.deleteBrandById(brand.id)
+                }
+            }
+
+            // 2. One-time v2 price sync for default (non-custom) brands & add any missing defaults
+            if (!userPreferences.isBrandsV2Synced()) {
+                for (defaultBrand in BrandSeedData.defaultBrands) {
+                    val key = BrandSeedData.normalizeName(defaultBrand.name)
+                    val existing = keptByNormName[key]
+                    if (existing == null) {
+                        val insertedId = brandDao.insertBrand(defaultBrand)
+                        if (insertedId > 0L) {
+                            keptByNormName[key] = defaultBrand.copy(id = insertedId)
+                        }
+                    } else if (!existing.isCustom) {
+                        if (existing.pricePerStickBdt != defaultBrand.pricePerStickBdt ||
+                            existing.tier != defaultBrand.tier ||
+                            existing.packSize != defaultBrand.packSize
+                        ) {
+                            brandDao.updateBrand(
+                                existing.copy(
+                                    tier = defaultBrand.tier,
+                                    pricePerStickBdt = defaultBrand.pricePerStickBdt,
+                                    packSize = defaultBrand.packSize
+                                )
+                            )
+                        }
+                    }
+                }
+                userPreferences.markBrandsV2Synced()
+            }
+        }
+
+        // Ensure selected brand ID points to a real DB row
+        if (brandDao.getBrandById(currentSelectedId) == null) {
             brandDao.getAllBrandsOnce().firstOrNull()?.let { firstBrand ->
                 userPreferences.setSelectedBrandId(firstBrand.id)
             }
@@ -81,9 +145,20 @@ class QuitSmokeRepository(
     suspend fun setQuitStartMs(timestampMs: Long) = userPreferences.setQuitStartMs(timestampMs)
 
     suspend fun addBrand(name: String, tier: String, pricePerStick: Double, packSize: Int): Long {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return -1L
+        val existing = brandDao.getBrandByNormalizedName(cleanName)
+        if (existing != null) {
+            val updated = existing.copy(
+                pricePerStickBdt = pricePerStick.coerceAtLeast(1.0),
+                packSize = packSize.coerceIn(1, 50)
+            )
+            brandDao.updateBrand(updated)
+            return existing.id
+        }
         return brandDao.insertBrand(
             CigaretteBrandEntity(
-                name = name.trim(),
+                name = cleanName,
                 tier = tier,
                 pricePerStickBdt = pricePerStick.coerceAtLeast(1.0),
                 packSize = packSize.coerceIn(1, 50),
@@ -92,7 +167,8 @@ class QuitSmokeRepository(
         )
     }
 
-    suspend fun updateBrand(brand: CigaretteBrandEntity) = brandDao.updateBrand(brand)
+    suspend fun updateBrand(brand: CigaretteBrandEntity) =
+        brandDao.updateBrand(brand.copy(name = brand.name.trim()))
 
     suspend fun deleteBrand(brand: CigaretteBrandEntity) {
         if (brand.isCustom) {
@@ -146,8 +222,12 @@ class QuitSmokeRepository(
     suspend fun importBackupJson(json: String): Result<Unit> = runCatching {
         val payload = BackupManager.deserialize(json)
         if (payload.brands.isNotEmpty()) {
+            val deduped = payload.brands
+                .sortedBy { it.id }
+                .distinctBy { BrandSeedData.normalizeName(it.name) }
+                .map { it.copy(name = it.name.trim()) }
             brandDao.clearAll()
-            brandDao.insertAll(payload.brands)
+            brandDao.insertAll(deduped)
         }
         smokeLogDao.clearAll()
         if (payload.logs.isNotEmpty()) smokeLogDao.insertAll(payload.logs)
@@ -159,17 +239,18 @@ class QuitSmokeRepository(
         if (payload.victories.isNotEmpty()) cravingVictoryDao.insertAll(payload.victories)
 
         userPreferences.restoreFromBackup(payload.prefs)
+        userPreferences.markBrandsV2Synced()
     }
 
-    suspend fun checkForUpdates(currentVersionName: String): com.example.data.remote.UpdateCheckOutcome =
-        updateChecker.checkLatestRelease(currentVersionName)
+    suspend fun checkForUpdates(context: Context, currentVersionName: String): UpdateCheckOutcome =
+        updateChecker.checkLatestRelease(context, currentVersionName)
 
     suspend fun downloadUpdateApk(
-        context: android.content.Context,
+        context: Context,
         url: String,
         versionName: String,
         onProgress: (Float) -> Unit
-    ): Result<java.io.File> = updateChecker.downloadApk(context, url, versionName, onProgress)
+    ): Result<File> = updateChecker.downloadApk(context, url, versionName, onProgress)
 
     companion object {
         fun formatDateKey(timestampMs: Long): String {

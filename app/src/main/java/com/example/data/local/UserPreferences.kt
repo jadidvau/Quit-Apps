@@ -51,6 +51,7 @@ class UserPreferences(private val context: Context) {
         val EVENING_REMINDER = booleanPreferencesKey("evening_reminder")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val INITIALIZED = booleanPreferencesKey("initialized")
+        val BRANDS_V2_SYNCED = booleanPreferencesKey("brands_v2_synced")
     }
 
     val prefsFlow: Flow<UserPrefsState> = context.dataStore.data.map { prefs ->
@@ -90,6 +91,16 @@ class UserPreferences(private val context: Context) {
                 prefs[Keys.SAVINGS_GOAL_AMOUNT_BDT] = 5000.0
                 prefs[Keys.INITIALIZED] = true
             }
+        }
+    }
+
+    suspend fun isBrandsV2Synced(): Boolean {
+        return context.dataStore.data.first()[Keys.BRANDS_V2_SYNCED] == true
+    }
+
+    suspend fun markBrandsV2Synced() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BRANDS_V2_SYNCED] = true
         }
     }
 

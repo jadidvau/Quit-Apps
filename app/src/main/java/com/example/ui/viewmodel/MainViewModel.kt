@@ -384,7 +384,7 @@ class MainViewModel(
     fun checkForUpdates() {
         viewModelScope.launch {
             updateStateFlow.value = UpdateUiState.Checking
-            when (val outcome = repository.checkForUpdates(BuildConfig.VERSION_NAME)) {
+            when (val outcome = repository.checkForUpdates(getApplication(), BuildConfig.VERSION_NAME)) {
                 is UpdateCheckOutcome.UpdateAvailable -> {
                     updateStateFlow.value = UpdateUiState.Available(outcome.result, showDialog = true)
                 }
@@ -394,8 +394,8 @@ class MainViewModel(
                 UpdateCheckOutcome.NoReleaseYet -> {
                     updateStateFlow.value = UpdateUiState.NoReleaseYet
                 }
-                UpdateCheckOutcome.NetworkError -> {
-                    updateStateFlow.value = UpdateUiState.Error("Unable to reach GitHub right now")
+                is UpdateCheckOutcome.Error -> {
+                    updateStateFlow.value = UpdateUiState.Error(outcome.message)
                 }
             }
         }

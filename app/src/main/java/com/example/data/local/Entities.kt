@@ -1,9 +1,13 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "cigarette_brands")
+@Entity(
+    tableName = "cigarette_brands",
+    indices = [Index(value = ["name"], unique = true)]
+)
 data class CigaretteBrandEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,

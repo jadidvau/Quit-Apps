@@ -2,57 +2,21 @@ package com.example.data.remote
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.moshi.MoshiConverterFactory
-import retrofit2.http.GET
-import retrofit2.http.Headers
-import retrofit2.http.Path
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
-
-@JsonClass(generateAdapter = true)
-data class GitHubAsset(
-    val name: String,
-    @Json(name = "browser_download_url") val browserDownloadUrl: String,
-    val size: Long = 0L
-)
-
-@JsonClass(generateAdapter = true)
-data class GitHubReleaseResponse(
-    @Json(name = "tag_name") val tagName: String,
-    val name: String? = null,
-    val body: String? = null,
-    @Json(name = "html_url") val htmlUrl: String,
-    val assets: List<GitHubAsset> = emptyList()
-)
-
-interface GitHubReleasesApi {
-    // Points to https://api.github.com/repos/jadidvau/Quit-Apps/releases/latest
-    @Headers(
-        "Accept: application/vnd.github+json",
-        "User-Agent: QuitSmoke-App"
-    )
-    @GET("repos/{owner}/{repo}/releases/latest")
-    suspend fun getLatestRelease(
-        @Path("owner") owner: String = BuildConfig.GITHUB_OWNER,
-        @Path("repo") repo: String = BuildConfig.GITHUB_REPO
-    ): GitHubReleaseResponse
-}
 
 data class UpdateCheckResult(
     val latestVersion: String,
@@ -67,54 +31,105 @@ sealed class UpdateCheckOutcome {
     data class UpdateAvailable(val result: UpdateCheckResult) : UpdateCheckOutcome()
     data class UpToDate(val version: String) : UpdateCheckOutcome()
     data object NoReleaseYet : UpdateCheckOutcome()
-    data object NetworkError : UpdateCheckOutcome()
+    data class Error(val message: String) : UpdateCheckOutcome()
 }
 
+/**
+ * Reflection-free GitHub Releases updater using OkHttpClient + org.json.JSONObject.
+ * Immune to R8/ProGuard metadata stripping in signed Release APKs.
+ */
 class GitHubUpdateChecker {
-    private val moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
         .build()
 
-    private val api: GitHubReleasesApi = Retrofit.Builder()
-        .baseUrl("https://api.github.com/")
-        .client(client)
-        .addConverterFactory(MoshiConverterFactory.create(moshi))
+    private val downloadClient = client.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
-        .create(GitHubReleasesApi::class.java)
 
-    suspend fun checkLatestRelease(currentVersionName: String): UpdateCheckOutcome {
-        return try {
-            val release = api.getLatestRelease()
-            val remoteVersion = release.tagName.trimStart('v', 'V')
-            val cleanCurrent = currentVersionName.trimStart('v', 'V')
-            val apkAsset = release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+    suspend fun checkLatestRelease(
+        context: Context,
+        currentVersionName: String
+    ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
+        if (!hasActiveNetwork(context)) {
+            return@withContext UpdateCheckOutcome.Error("No internet connection")
+        }
 
-            if (compareVersions(remoteVersion, cleanCurrent) > 0) {
-                UpdateCheckOutcome.UpdateAvailable(
-                    UpdateCheckResult(
-                        latestVersion = remoteVersion,
-                        currentVersion = cleanCurrent,
-                        releaseNotes = release.body.orEmpty().ifBlank { "Bug fixes and improvements." },
-                        releaseUrl = release.htmlUrl,
-                        apkDownloadUrl = apkAsset?.browserDownloadUrl,
-                        apkSizeBytes = apkAsset?.size ?: 0L
-                    )
+        val apiUrl = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+        try {
+            val request = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", ACCEPT_GITHUB_JSON)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                if (code == 404) {
+                    return@withContext UpdateCheckOutcome.NoReleaseYet
+                }
+                if (!response.isSuccessful) {
+                    return@withContext UpdateCheckOutcome.Error("Update check failed (HTTP $code)")
+                }
+
+                val bodyString = response.body?.string().orEmpty()
+                if (bodyString.isBlank()) {
+                    return@withContext UpdateCheckOutcome.Error("Update check failed (Empty response)")
+                }
+
+                val json = JSONObject(bodyString)
+                val tagName = json.optString("tag_name", "").trim()
+                if (tagName.isEmpty()) {
+                    return@withContext UpdateCheckOutcome.NoReleaseYet
+                }
+
+                val remoteVersion = tagName.trimStart('v', 'V')
+                val cleanCurrent = currentVersionName.trimStart('v', 'V')
+                val releaseNotes = json.optString("body", "").ifBlank { "Bug fixes and improvements." }
+                val htmlUrl = json.optString(
+                    "html_url",
+                    "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
                 )
-            } else {
-                UpdateCheckOutcome.UpToDate(cleanCurrent)
+
+                var apkUrl: String? = null
+                var apkSize = 0L
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = asset.optString("browser_download_url", "").ifBlank { null }
+                            apkSize = asset.optLong("size", 0L)
+                            break
+                        }
+                    }
+                }
+
+                if (compareVersions(remoteVersion, cleanCurrent) > 0) {
+                    UpdateCheckOutcome.UpdateAvailable(
+                        UpdateCheckResult(
+                            latestVersion = remoteVersion,
+                            currentVersion = cleanCurrent,
+                            releaseNotes = releaseNotes,
+                            releaseUrl = htmlUrl,
+                            apkDownloadUrl = apkUrl,
+                            apkSizeBytes = apkSize
+                        )
+                    )
+                } else {
+                    UpdateCheckOutcome.UpToDate(cleanCurrent)
+                }
             }
-        } catch (e: HttpException) {
-            if (e.code() == 404) UpdateCheckOutcome.NoReleaseYet
-            else UpdateCheckOutcome.NetworkError
-        } catch (_: Exception) {
-            UpdateCheckOutcome.NetworkError
+        } catch (e: Exception) {
+            val shortReason = e.javaClass.simpleName.ifBlank { "Network error" }
+            UpdateCheckOutcome.Error("Update check failed ($shortReason)")
         }
     }
 
@@ -126,19 +141,18 @@ class GitHubUpdateChecker {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            // Remove stale cached APKs before downloading
             updatesDir.listFiles()?.forEach { it.delete() }
             val destination = File(updatesDir, "QuitSmoke-v$versionName.apk")
 
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "QuitSmoke-App")
+                .header("User-Agent", USER_AGENT)
                 .header("Accept", "application/octet-stream")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            downloadClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    error("Download failed with HTTP ${response.code}")
+                    error("Download failed (HTTP ${response.code})")
                 }
                 val body = response.body ?: error("Empty download response")
                 val totalBytes = body.contentLength()
@@ -166,6 +180,14 @@ class GitHubUpdateChecker {
         }
     }
 
+    private fun hasActiveNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     private fun compareVersions(remote: String, current: String): Int {
         val rParts = remote.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
         val cParts = current.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
@@ -179,6 +201,9 @@ class GitHubUpdateChecker {
     }
 
     companion object {
+        const val USER_AGENT = "QuitSmoke-Android-App"
+        const val ACCEPT_GITHUB_JSON = "application/vnd.github+json"
+
         /**
          * Launches the system installer for an in-place upgrade over the existing app,
          * preserving Room DB & DataStore user progress.

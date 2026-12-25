@@ -4,10 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @Database(
     entities = [
@@ -16,7 +14,7 @@ import kotlinx.coroutines.launch
         TipBookmarkEntity::class,
         CravingVictoryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class QuitSmokeDatabase : RoomDatabase() {
@@ -29,6 +27,46 @@ abstract class QuitSmokeDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: QuitSmokeDatabase? = null
 
+        /**
+         * Preserves all smoke logs, tip bookmarks, craving victories, and custom user brands.
+         * Deduplicates cigarette_brands by case-insensitive trimmed name, updates default
+         * non-custom prices to current 2026-27 values, and adds a unique index on name.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE cigarette_brands SET name = TRIM(name)")
+                db.execSQL(
+                    """
+                    DELETE FROM cigarette_brands
+                    WHERE id NOT IN (
+                        SELECT MIN(id)
+                        FROM cigarette_brands
+                        GROUP BY LOWER(TRIM(name))
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "UPDATE cigarette_brands SET pricePerStickBdt = 23.0, tier = 'ULTRA_HIGH', packSize = 20 " +
+                        "WHERE isCustom = 0 AND (LOWER(name) LIKE 'benson%' OR LOWER(name) LIKE 'marlboro%')"
+                )
+                db.execSQL(
+                    "UPDATE cigarette_brands SET pricePerStickBdt = 15.0, tier = 'HIGH', packSize = 20 " +
+                        "WHERE isCustom = 0 AND LOWER(name) LIKE 'gold leaf%'"
+                )
+                db.execSQL(
+                    "UPDATE cigarette_brands SET pricePerStickBdt = 12.0, tier = 'MEDIUM', packSize = 20 " +
+                        "WHERE isCustom = 0 AND LOWER(name) = 'star'"
+                )
+                db.execSQL(
+                    "UPDATE cigarette_brands SET pricePerStickBdt = 10.0, tier = 'MEDIUM', packSize = 20 " +
+                        "WHERE isCustom = 0 AND LOWER(name) = 'lucky strike'"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_cigarette_brands_name ON cigarette_brands (name)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): QuitSmokeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -36,22 +74,15 @@ abstract class QuitSmokeDatabase : RoomDatabase() {
         }
 
         private fun buildDatabase(context: Context): QuitSmokeDatabase {
-            lateinit var db: QuitSmokeDatabase
-            db = Room.databaseBuilder(
+            // Seeding is performed deterministically inside QuitSmokeRepository.ensureSeededAndInitialized()
+            // under a Mutex to eliminate any onCreate race condition that creates duplicate rows.
+            return Room.databaseBuilder(
                 context,
                 QuitSmokeDatabase::class.java,
                 "quitsmoke_local.db"
             )
-                .addCallback(object : Callback() {
-                    override fun onCreate(sqliteDb: SupportSQLiteDatabase) {
-                        super.onCreate(sqliteDb)
-                        CoroutineScope(Dispatchers.IO).launch {
-                            db.brandDao().insertAll(BrandSeedData.defaultBrands)
-                        }
-                    }
-                })
+                .addMigrations(MIGRATION_1_2)
                 .build()
-            return db
         }
     }
 }

@@ -19,6 +19,9 @@ interface BrandDao {
     @Query("SELECT * FROM cigarette_brands WHERE id = :id LIMIT 1")
     suspend fun getBrandById(id: Long): CigaretteBrandEntity?
 
+    @Query("SELECT * FROM cigarette_brands WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun getBrandByNormalizedName(name: String): CigaretteBrandEntity?
+
     @Query("SELECT COUNT(*) FROM cigarette_brands")
     suspend fun getCount(): Int
 
@@ -33,6 +36,9 @@ interface BrandDao {
 
     @Delete
     suspend fun deleteBrand(brand: CigaretteBrandEntity)
+
+    @Query("DELETE FROM cigarette_brands WHERE id = :id")
+    suspend fun deleteBrandById(id: Long)
 
     @Query("DELETE FROM cigarette_brands")
     suspend fun clearAll()
